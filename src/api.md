@@ -100,7 +100,10 @@ clip{ name = "idle", length = 2, loop = true,
 ```
 Ease per track (`ease = "inout"`, the default) or per key: linear, in, out, inout, back (overshoot), bounce, step.
 Keys and functions are sampled at `fps` and exported as glTF animations (one per clip).
-Check motion with `forge anim` (film strip + video); it warns when a pose goes below the ground.
+Check motion with `forge anim` (film strip + video). `forge anim` and `forge check` test every clip and warn when
+a pose goes below the ground, when a moving part sinks deeper into another part than it does at rest (e.g. a lid
+whose bands dip into the body: put the hinge pivot on the outermost back edge), when a still part rests only on
+moving parts (it was left out of the moving group), and when a part ends up hanging in the air.
 
 ## Commands
 ```

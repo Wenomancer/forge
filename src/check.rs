@@ -176,6 +176,12 @@ pub fn check(b: &Built) -> Report {
     if part_list.len() > 60 {
         part_list.truncate(60);
     }
+    for ci in 0..b.clips.len() {
+        let m = crate::motion::check_clip(b, ci);
+        for w in m.warnings {
+            warnings.push(format!("clip '{}': {w}", m.clip));
+        }
+    }
     let no_uv: Vec<&str> = b
         .parts
         .iter()

@@ -5,6 +5,7 @@ mod check;
 mod decimate;
 mod gltf;
 mod mesh;
+mod motion;
 mod prims;
 mod render;
 mod scene;
@@ -371,6 +372,8 @@ fn run() -> Result<()> {
                     }
                 }
             }
+            let mot = motion::check_clip(b, ci);
+            warnings.extend(mot.warnings.iter().cloned());
             let rd = render::Renderer::new()?;
             let opts = render::Opts { mode: mode_id(&mode)?, wire: false, grid: true, exposure: 1.0 };
             let cam_for = |sc: &render::SceneGpu, aspect: f32| -> Result<render::Camera> {
@@ -431,7 +434,7 @@ fn run() -> Result<()> {
                 serde_json::to_string_pretty(&json!({
                     "strip": png, "video": vid, "clip": c.name, "length": ((c.length as f64) * 1000.0).round() / 1000.0, "loop": c.looping,
                     "ms": {"script": l.ms_script, "build": l.ms_build, "render": t.elapsed().as_millis()},
-                    "warnings": warnings, "clips": clip_summary(b),
+                    "moving": mot.moving, "warnings": warnings, "clips": clip_summary(b),
                 }))?
             );
         }
