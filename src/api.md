@@ -260,6 +260,21 @@ Clay mode shows back faces in magenta (inside-out or open geometry). UV mode sho
 repeat): squares should look square and the same size everywhere; parts without UVs are flat magenta.
 The check report says which parts have no UVs (`"uv"`).
 
+## Relations (checked on the built geometry)
+Declare what must hold between parts; `check`/`look` measure it on the real surfaces (not bounding boxes) and
+`build` refuses to export when a hard one fails (`E_CONSTRAINT`). Touching means closer than 3 mm.
+```lua
+rel.contact("lamp", "table")              -- they touch
+rel.supports("leg_FL", "seat")            -- touches the seat and reaches lower: the seat rests on it
+rel.connects("brace_L", "wall", "deck")   -- a member: one end touches the wall, the other the deck
+rel.contact("sign", "post", { hard = false })  -- only a warning
+```
+Names are a part or group name, a path, or the end of a path (`"balcony/brace_L"`); a group stands for all
+its parts; a name that could mean two different parts is an error. `connects` finds the member's two ends
+along its longest axis, so a strut turned the wrong way (one end in the air) fails with the gap of each end.
+`check` also reports `support`: every part must reach the asset's lowest point through parts it touches;
+a part or a group of touching parts that does not is reported as floating.
+
 ## Errors and limits
 Every failure prints `error[E_CODE]: message` on stderr and exits with 1; `forge batch` puts `"code"` in the job's
 JSON line. Script errors carry the file and line. Fix by code:
@@ -268,6 +283,7 @@ JSON line. Script errors carry the file and line. Fix by code:
 | `E_PARAM` | a constructor got an unknown, missing, wrong-typed, non-finite or out-of-range parameter (the message lists what is allowed) |
 | `E_BUDGET` | a resource limit (below): lower `seg`/`count`/`fps`, use fewer copies, or let `tris` reduce a sculpt |
 | `E_GEOMETRY` | geometry that cannot be built right: an `extrude` outline that crosses itself or has no area (collinear or repeated points), a card whose points coincide, ... |
+| `E_CONSTRAINT` | `forge build` only: a hard relation (`rel.*`) failed on the built geometry, so nothing was exported (the message lists each failure with its gap in mm) |
 | `E_SCRIPT` | the script's own run-time error (nil index, arithmetic on a string, ...) |
 | `E_SYNTAX` | the script does not parse |
 | `E_TIMEOUT` | the script ran over 30 s (an endless loop) |

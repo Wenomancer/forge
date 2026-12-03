@@ -54,3 +54,6 @@
 
 - 2026-12-04 — **Sahibin kararı: `AI_Native_3D_Asset_Engine.md` ana geliştirme rehberi** (`06 Ana Rehber`). İlk kapsam stilize low-poly bina, mobilya, bitki, çevre objesi; organik karakter (aslan) ilk sürümün zorunlu kapsamı değil. ML zorunlu değil, önce algoritmik çözüm. Haftalık plan yok; aşama + kabul ölçütü. Çalışan kod yeniden yazılmaz.
 - 2026-12-04 — Mac 16 GB RAM: sınırsız bir test (`sphere{ seg = 100000 }`) + arka plan ajanı makineyi kilitledi. Motor komutları `tools/guard.sh` ile (RSS + süre sınırı) çalışır, ağır işler (derleme, render, ajan) aynı anda başlatılmaz.
+- 2026-12-04 — **Temas = kesin yüzey mesafesi 3 mm'nin altında**, kutu sınırı değil. "Havada" = temas grafiğinde en alçak noktaya bağlanmayan parça ya da grup (eskiden yalnız tek parça ve y=0).
+- 2026-12-04 — **Bozuk hard ilişkide `forge build` glb yazmaz** (E_CONSTRAINT); `check`/`look` aynı şeyi uyarı olarak raporlar. İlişki varsayılan olarak hard; `{ hard = false }` yalnız uyarı. Rehberin "yanlış modeli sessizce üretme" kuralı.
+- 2026-12-04 — `bench/baseline-2026-12-04/house.luau` tarihî ölçüt olarak değişmez; 16,7 mm destek boşluğu orada kayıtlı kalır, testler varyantları kendileri üretir.

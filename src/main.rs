@@ -12,8 +12,10 @@ mod mesh;
 mod motion;
 mod pixel;
 mod prims;
+mod query;
 mod render;
 mod scene;
+mod semantic;
 mod script;
 mod sdf;
 mod sheet;
@@ -303,6 +305,11 @@ fn parse_size(s: &str) -> Result<(u32, u32)> {
     Ok((a.trim().parse()?, b.trim().parse()?))
 }
 
+/// A value as serde writes it directly: f32 in its shortest form (`2.8`), not widened to f64 (`2.799999952`).
+fn clean<T: serde::Serialize>(t: &T) -> serde_json::Value {
+    serde_json::to_string(t).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or(serde_json::Value::Null)
+}
+
 fn clip_summary(b: &build::Built) -> serde_json::Value {
     json!(b.clips.iter().map(|c| json!({
         "name": c.name, "length": ((c.length as f64) * 1000.0).round() / 1000.0, "loop": c.looping, "frames": c.times.len(),
@@ -510,6 +517,31 @@ fn batch(scene: &Path, jobs: &Path, cams: &str, size: u32, mode: &str, par: usiz
     Ok(())
 }
 
+/// `forge build` exports nothing when a hard relation fails: a model that breaks what its scene declares
+/// must not reach a game silently (E_CONSTRAINT). `check` and `look` report the same failures as warnings.
+fn refuse_broken(r: &check::Report) -> Result<()> {
+    let bad: Vec<String> = r
+        .relations
+        .iter()
+        .filter(|x| x.hard && !x.ok)
+        .map(|x| {
+            let at = x.at.as_ref().map(|a| format!(" ({a})")).unwrap_or_default();
+            format!("  {} '{}' -> {}{}: {}", x.kind, x.part, x.to.join(", "), at, x.problem)
+        })
+        .collect();
+    if bad.is_empty() {
+        return Ok(());
+    }
+    Err(errors::coded(
+        errors::Code::Constraint,
+        format!(
+            "{} hard relation(s) failed, nothing exported:\n{}\n(fix the geometry, or give the relation {{ hard = false }} to only warn)",
+            bad.len(),
+            bad.join("\n")
+        ),
+    ))
+}
+
 fn main() {
     if let Err(e) = run() {
         // `error[E_CODE]: message`: the code says what kind of failure it is (see `forge api`, "Errors and limits")
@@ -546,14 +578,15 @@ fn run() -> Result<()> {
         }
         Cmd::Build { scene, out } => {
             let l = load(&scene)?;
+            let r = check::check(&l.built);
+            refuse_broken(&r)?;
             let dir = out_dir(&scene, &out)?;
             let glb = dir.join(format!("{}.glb", stem(&scene)));
             gltf::write_glb(&l.built, &glb)?;
-            let r = check::check(&l.built);
             println!(
                 "{}",
                 serde_json::to_string_pretty(&json!({
-                    "glb": glb, "ms": {"script": l.ms_script, "build": l.ms_build}, "clips": clip_summary(&l.built), "check": r
+                    "glb": glb, "ms": {"script": l.ms_script, "build": l.ms_build}, "clips": clip_summary(&l.built), "check": clean(&r)
                 }))?
             );
         }
@@ -591,7 +624,7 @@ fn run() -> Result<()> {
                     "look": png,
                     "gpu": rd.adapter_name,
                     "ms": {"script": l.ms_script, "build": l.ms_build, "render": t.elapsed().as_millis()},
-                    "size_m": r.size_m, "tris": r.tris, "parts": r.parts, "ground": r.ground,
+                    "size_m": clean(&r.size_m), "tris": r.tris, "parts": r.parts, "ground": r.ground, "support": r.support,
                     "warnings": r.warnings, "notes": r.notes, "clips": clip_summary(&l.built),
                 }))?
             );

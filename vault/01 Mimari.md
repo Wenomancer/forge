@@ -1,20 +1,23 @@
 # Mimari
 
 Akış: `.luau` → (mlua/Luau, sandbox, 30 sn / 1 GB sınır, parametre üst sınırları, düğüm sayacı) → düz tablo → serde → `SceneDesc`
-→ `limits::check_scene` (bellek ayırmadan üçgen tahmini) → `build` (dünya matrisleri, malzemeler, geometri) → `check` / `gltf` / `render`.
+→ `limits::check_scene` (bellek ayırmadan üçgen tahmini) → `build` (dünya matrisleri, malzemeler, geometri, ilişki adlarını çözme) → `check` (+ `semantic`) / `gltf` / `render`.
+`build` komutu hard ilişki bozuksa glb yazmaz (E_CONSTRAINT).
 
 | Dosya | Görev |
 |---|---|
 | `src/prelude.luau` | Sahne API'si: kurucular, parametre doğrulama (bilinmeyen anahtarda izinli liste + satır no), mat, mirror/array/radial, shape.* |
 | `src/script.rs` | Luau çalıştırma, hata mesajları |
-| `src/errors.rs` | Hata kodları (`error[E_CODE]`): E_PARAM, E_BUDGET, E_GEOMETRY, E_SCRIPT, E_SYNTAX, E_TIMEOUT, E_MEMORY, E_IO, E_OTHER; prelude `[E_X]` etiketini ayıklama |
+| `src/errors.rs` | Hata kodları (`error[E_CODE]`): E_PARAM, E_BUDGET, E_GEOMETRY, E_CONSTRAINT, E_SCRIPT, E_SYNTAX, E_TIMEOUT, E_MEMORY, E_IO, E_OTHER; prelude `[E_X]` etiketini ayıklama |
 | `src/limits.rs` | Kaynak sınırları (tek kaynak, prelude'a `__LIMITS` olarak geçer) + üçgen tahmini (gerçek sayının altına düşmediği testli) |
 | `src/scene.rs` | Veri tipleri (Node, Geo, SdfDesc, MatDesc) |
 | `src/prims.rs` | Kutu (pahlı), silindir/koni, küre, kapsül, torus, lathe, extrude (pah + ear clipping), tube (Catmull-Rom), plane |
 | `src/sdf.rs` | Heykel: SDF parçaları (smooth union/sub/inter, ayna), surface nets, yüzeye izdüşüm, kaynak (weld), malzeme sınırı bölme |
 | `src/decimate.rs` | QEM üçgen azaltma (link koşulu, ters dönme kontrolü, malzeme sınırı korunur) |
 | `src/build.rs` | Hiyerarşi, pivot, flat, malzeme kalıtımı |
-| `src/check.rs` | Ölçü, yere değme, delik/manifold olmayan kenar, ters yüz, kopuk/havada parça |
+| `src/check.rs` | Ölçü, yere değme, delik/manifold olmayan kenar, ters yüz, kopuk parça; `semantic` sonuçlarını rapora koyar |
+| `src/query.rs` | Dünya uzayı üçgen ağı sorguları: BVH, kesin segment/üçgen/katı mesafesi, sarım sayısıyla içerme, uzun eksen |
+| `src/semantic.rs` | Temas grafiği (3 mm), zemine bağlanmayan parça/grup, `rel.contact/supports/connects` ölçümü (mm) |
 | `src/gltf.rs` | glb yazıcı (TRS hiyerarşi, parça başına mesh, malzeme başına primitive, emissive strength) |
 | `src/render.rs` + `shader.wgsl` | Headless wgpu: GGX PBR, gölge haritası (PCF), stüdyo ortamı, ACES, ızgara zemin, MSAA, lit/clay/normals, tel kafes |
 | `src/sheet.rs` | Kontak sayfası + gömülü 5x7 yazı tipi |
@@ -22,4 +25,4 @@ Akış: `.luau` → (mlua/Luau, sandbox, 30 sn / 1 GB sınır, parametre üst s�
 
 Kurallar: metre, Y yukarı, ön yüz +Z, zemin y=0; rot derece, X→Y→Z sırası.
 
-Testler: `cargo test --release` = birim testleri + `tests/invalid_input.rs` (her forge çalıştırması kendi bellek/süre bekçisiyle; gerileme makineyi kilitleyemez).
+Testler: `cargo test --release` = birim testleri + `tests/invalid_input.rs` + `tests/relations.rs` (ortak yardımcı `tests/common`; her forge çalıştırması kendi bellek/süre bekçisiyle; gerileme makineyi kilitleyemez).

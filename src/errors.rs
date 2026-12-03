@@ -16,6 +16,8 @@ pub enum Code {
     Budget,
     /// The geometry asked for is invalid (an outline that crosses itself, has no area, ...)
     Geometry,
+    /// The built asset breaks a hard requirement (a declared relation, the triangle budget): not exported
+    Constraint,
     /// The script ran longer than allowed
     Timeout,
     /// The script used more memory than allowed
@@ -27,8 +29,18 @@ pub enum Code {
 }
 
 impl Code {
-    pub const ALL: [Code; 9] =
-        [Code::Syntax, Code::Script, Code::Param, Code::Budget, Code::Geometry, Code::Timeout, Code::Memory, Code::Io, Code::Other];
+    pub const ALL: [Code; 10] = [
+        Code::Syntax,
+        Code::Script,
+        Code::Param,
+        Code::Budget,
+        Code::Geometry,
+        Code::Constraint,
+        Code::Timeout,
+        Code::Memory,
+        Code::Io,
+        Code::Other,
+    ];
 
     pub fn as_str(self) -> &'static str {
         match self {
@@ -37,6 +49,7 @@ impl Code {
             Code::Param => "E_PARAM",
             Code::Budget => "E_BUDGET",
             Code::Geometry => "E_GEOMETRY",
+            Code::Constraint => "E_CONSTRAINT",
             Code::Timeout => "E_TIMEOUT",
             Code::Memory => "E_MEMORY",
             Code::Io => "E_IO",

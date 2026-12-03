@@ -262,7 +262,7 @@
   - Ölçümler (ayrıntı `07 Analiz 2026-12-04`): derleme 1 dk / 0 uyarı, 29/29 test, 5 örnek Khronos 0 hata, determinizm byte düzeyinde.
   - Darboğaz: sandık 14 sn, hepsi `motion::depth_into`.
   - `sphere{ seg = 100000 }` testi sınırsız bellek istedi ve 16 GB'lık Mac'i kilitledi (yeniden başlatma). Bekçi `tools/guard.sh` yazıldı; aynı test bekçiyle 0,65 sn'de 1 GB'ta durdu.
-  - Baseline ev (`bench/baseline-2026-12-04/house.luau`): elle 120 satır, 1.196 üçgen, 0 uyarı. Ama 100 draw call ve ters balkon desteği (kontrol görmedi).
+  - Baseline ev (`bench/baseline-2026-12-04/house.luau`): elle 120 satır, 1.196 üçgen, 0 uyarı. Ama 100 draw call ve ~~ters balkon desteği~~ (yanlış tespit, bkz. adım 2.1: destekler doğru yönde ama duvara 16,7 mm varmıyor).
   - Öneri: önce kaynak bütçesi + hata kodları + geçersiz girdi testleri; sahibin onayı bekleniyor.
 - **2026-12-04 — rehber adım 1: kaynak bütçesi, hata kodları, geçersiz girdi testleri (sahibin onayıyla):**
   - Her hata artık `error[E_CODE]: dosya:satır: ...` (batch JSON'da `"code"`). Kodlar `forge api` → "Errors and limits".
@@ -272,4 +272,16 @@
   - Ölçüm: `sphere{ seg = 100000 }` 10 ms, 13 MB tepe bellek, E_BUDGET (önce 5 GB'ı aşıp Mac'i kilitlemişti).
   - Testler: 32 birim + 8 entegrasyon = 40/40. Entegrasyon testi her forge sürecini kendi bekçisiyle izliyor.
   - Regresyon: 5 örnek + baseline ev, glb ve kontrol raporu byte düzeyinde aynı. Derleme 0 uyarı.
-
+- **2026-12-04 — rehber adım 2.1: ilişki kontrolleri (sahibin onayıyla, "önerdiğin gibi gidelim"):**
+  - Önce düzeltme: analizdeki "balkon destekleri ters, aşağı sarkıyor" yanlıştı (küçük önden görünüşten). Yakın planda doğru yönde dirsek destekler.
+  - `src/query.rs`: dünya uzayında üçgen ağı sorguları. BVH, segment–üçgen kesin mesafe (Ericson), iç içe katı için sarım sayısı, parçanın uzun ekseni.
+  - `src/semantic.rs`: parçalar arası gerçek temas (3 mm altı); en alçak noktaya temasla bağlanmayan parça ya da grup "havada"; bildirilen ilişkiler milimetreyle ölçülüyor.
+  - API: `rel.contact(a, b)`, `rel.supports(a, b)` (değer ve daha aşağı iner), `rel.connects(eleman, a, b)` (iki ucu iki parçaya değer), `{ hard = false }` yalnız uyarı. Ad, yol ya da grup; iki farklı şeye uyan ad hata.
+  - `forge build` hard ilişki bozukken glb yazmıyor: `error[E_CONSTRAINT]`, her bozukluk satır no ve mm ile. `check`/`look` raporluyor (`support`, `relations`).
+  - Kabul (gerçek baseline evde, `tests/relations.rs`): ters çevrilen destek (+40°) yakalandı, dış ucu güverteden 573 mm uzakta; duvara oturtulan destek geçti (0,2 / 0 mm).
+  - Asıl ilginç bulgu: orijinal el yapımı evde destekler duvara **16,7 mm** varmıyor. Render'da görünmüyor, eski kutu tabanlı kontrol kaçırıyordu. Baseline dosyası tarihî ölçüt olarak değiştirilmedi.
+  - Yan düzeltme: `forge build` çıktısındaki sayılar f32 gürültüsüyle (7.133999824523926) yazılıyordu, artık kısa biçimde (7.134).
+  - Regresyon: 5 örnek + ev glb'leri byte düzeyinde aynı, uyarılar aynı. Ek süre ölçülemeyecek kadar az (aslan 2,67 sn, ağaç 1,71 sn). 100 ev parçasının hepsi zemine temasla bağlı.
+  - Testler: 40 birim + 8 geçersiz girdi + 2 ilişki = 50/50, 0 uyarı. Tepe bellek ~1 GB (bekçiyle, `-j 4`, 2 test iş parçacığı).
+  - Ölçek: 12.000 parçalı sahne 0,19 sn / 75 MB (aday çiftler x ekseninde taranıyor, n² değil). Havada grup uyarıları ilk 20 ile sınırlı, gerisi tek satırda sayılıyor.
+  - Görsel: `Görseller/2026-12-04 balkon desteği ilişki kontrolü.png`.

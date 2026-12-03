@@ -131,9 +131,41 @@ pub struct Clip {
     pub channels: Vec<Channel>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum RelKind {
+    /// the parts touch
+    Contact,
+    /// `part` touches `to` and reaches lower than it: `to` rests on `part`
+    Supports,
+    /// `part` is a member (strut, beam, leg): each of its two ends touches one of the two `to` parts
+    Connects,
+}
+
+impl RelKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            RelKind::Contact => "contact",
+            RelKind::Supports => "supports",
+            RelKind::Connects => "connects",
+        }
+    }
+}
+
+/// A declared relation with its names resolved to parts (a group stands for all its parts).
+pub struct Relation {
+    pub kind: RelKind,
+    pub part_ref: String,
+    pub part: Vec<usize>,
+    pub to_ref: Vec<String>,
+    pub to: Vec<Vec<usize>>,
+    pub hard: bool,
+    pub at: Option<String>,
+}
+
 pub struct Built {
     pub name: String,
     pub parts: Vec<Part>,
+    pub relations: Vec<Relation>,
     pub root: ExNode,
     pub mats: Vec<Material>,
     pub textures: Vec<Texture>,
@@ -573,7 +605,82 @@ pub fn build(desc: &SceneDesc, name: &str) -> Result<Built> {
     for job in skins {
         bind_skin(&mut ctx.parts, &root, &node_rest, job)?;
     }
-    Ok(Built { name: name.to_string(), parts: ctx.parts, root, mats: ctx.mats, textures, notes: ctx.notes, clips, node_rest })
+    let relations = resolve_relations(&desc.relations, &root, &ctx.parts)?;
+    Ok(Built { name: name.to_string(), parts: ctx.parts, relations, root, mats: ctx.mats, textures, notes: ctx.notes, clips, node_rest })
+}
+
+/// The parts a relation name stands for: the part with that name or path (or path ending), or every part
+/// in the group with that name or path. A name that could mean two different sets of parts is an error.
+fn resolve_ref(r: &str, root: &ExNode, parts: &[Part]) -> Result<Vec<usize>> {
+    use crate::errors::{Code, coded};
+    let hit = |name: &str, path: &str| name == r || path == r || path.ends_with(&format!("/{r}"));
+    let mut nodes = Vec::new();
+    flat_nodes(root, &mut nodes);
+    // candidates: (what matched, the parts it stands for)
+    let mut cands: Vec<(String, Vec<usize>)> = Vec::new();
+    for (i, p) in parts.iter().enumerate() {
+        if hit(&p.name, &p.path) {
+            cands.push((p.path.clone(), vec![i]));
+        }
+    }
+    for n in nodes.iter().filter(|n| n.part.is_none() && hit(&n.name, &n.path)) {
+        let pre = format!("{}/", n.path);
+        let inside: Vec<usize> = (0..parts.len()).filter(|&i| parts[i].path.starts_with(&pre)).collect();
+        if inside.is_empty() {
+            return Err(coded(Code::Param, format!("relation: group '{r}' ({}) has no parts", n.path)));
+        }
+        cands.push((n.path.clone(), inside));
+    }
+    let mut sets: Vec<&Vec<usize>> = cands.iter().map(|c| &c.1).collect();
+    sets.sort();
+    sets.dedup();
+    match sets.len() {
+        1 => Ok(sets[0].clone()),
+        0 => {
+            let names: Vec<&str> = parts.iter().take(12).map(|p| p.name.as_str()).collect();
+            Err(coded(
+                Code::Param,
+                format!("relation: there is no part or group '{r}' (parts: {}{})", names.join(", "), if parts.len() > 12 { ", ..." } else { "" }),
+            ))
+        }
+        _ => {
+            let all: Vec<&str> = cands.iter().map(|c| c.0.as_str()).collect();
+            Err(coded(Code::Param, format!("relation: '{r}' matches {} parts or groups ({}); use a longer path", all.len(), all.join(", "))))
+        }
+    }
+}
+
+fn resolve_relations(descs: &[crate::scene::RelDesc], root: &ExNode, parts: &[Part]) -> Result<Vec<Relation>> {
+    let mut out = Vec::new();
+    for d in descs {
+        let at = d.at.as_ref().map(|a| format!(" ({a})")).unwrap_or_default();
+        let kind = match d.kind.as_str() {
+            "contact" => RelKind::Contact,
+            "supports" => RelKind::Supports,
+            "connects" => RelKind::Connects,
+            k => {
+                return Err(crate::errors::coded(
+                    crate::errors::Code::Param,
+                    format!("relation{at}: unknown kind '{k}' (contact, supports, connects)"),
+                ));
+            }
+        };
+        let want = if kind == RelKind::Connects { 2 } else { 1 };
+        if d.to.len() != want {
+            return Err(crate::errors::coded(
+                crate::errors::Code::Param,
+                format!("relation{at}: '{}' needs {want} target part(s), got {}", d.kind, d.to.len()),
+            ));
+        }
+        let ctx = |e: anyhow::Error| crate::errors::coded(crate::errors::Code::Param, format!("{e}{at}"));
+        let part = resolve_ref(&d.part, root, parts).map_err(ctx)?;
+        let mut to = Vec::new();
+        for t in &d.to {
+            to.push(resolve_ref(t, root, parts).map_err(ctx)?);
+        }
+        out.push(Relation { kind, part_ref: d.part.clone(), part, to_ref: d.to.clone(), to, hard: d.hard, at: d.at.clone() });
+    }
+    Ok(out)
 }
 
 /// Skin weights from the sculpt's parts: every vertex follows the bones of the parts it is made

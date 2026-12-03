@@ -13,6 +13,30 @@ pub struct SceneDesc {
     /// Knobs the scene declared with `params{}`: range, default and the value used for this build.
     #[serde(default, deserialize_with = "params_map")]
     pub params: BTreeMap<String, ParamDecl>,
+    /// Relations between parts, checked on the built geometry (`rel.contact`, `rel.supports`, `rel.connects`)
+    #[serde(default)]
+    pub relations: Vec<RelDesc>,
+}
+
+/// A relation the scene declares between parts. `part` and `to` name parts or groups (a name, a path, or
+/// the end of a path); a group stands for all the parts in it.
+#[derive(Deserialize, Debug, Clone)]
+pub struct RelDesc {
+    /// contact | supports | connects
+    pub kind: String,
+    pub part: String,
+    #[serde(default)]
+    pub to: Vec<String>,
+    /// hard (default): `forge build` refuses to export when it fails; soft: a warning only
+    #[serde(default = "yes")]
+    pub hard: bool,
+    /// where it was declared (script line), for messages
+    #[serde(default)]
+    pub at: Option<String>,
+}
+
+fn yes() -> bool {
+    true
 }
 
 /// One declared knob: a number in [min, max]. `value` is what this build used.

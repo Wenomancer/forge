@@ -2,7 +2,10 @@
 
 ## Rehber (2026-12-04): sıradaki adımlar, sahibin onayıyla
 - [x] **1. Kaynak bütçesi + hata kodları + geçersiz girdi testleri** (2026-12-04): `seg = 100000` 10 ms / 13 MB'ta E_BUDGET; 40/40 test; 5 örnek + ev glb ve rapor byte düzeyinde aynı
-- [ ] 2. Sürümlü JSON IR v1 + ilk bina üreticisi (rehberin ev YAML'ı); destek/temas ilişkisi kontrolü (baseline evdeki ters balkon desteğini yakalamalı)
+- [ ] 2. Sürümlü JSON IR v1 + ilk bina üreticisi (rehberin ev YAML'ı) + ilişki kontrolleri
+  - [x] 2.1 İlişki kontrolleri (2026-12-04): `rel.contact / rel.supports / rel.connects`, kesin yüzey mesafesi (sınır 3 mm), temas grafiğiyle "havada" tespiti, hard ilişki bozuksa `build` glb çıkarmaz (E_CONSTRAINT). Kabul: ters çevrilen destek yakalanır (dış uç 573 mm), oturtulan geçer; orijinal evde 16,7 mm boşluk bulundu (`tests/relations.rs`).
+  - [ ] 2.2 IR v1: tipli serde, `deny_unknown_fields`, hata JSON yolunu söyler; `.json` sahne olarak look/build/check'e girer; `forge ir` açılmış parça grafiğini basar; desteklenmeyen kısıt (collision, LOD) uyarı olarak raporlanır, sessizce yok sayılmaz.
+  - [ ] 2.3 Bina üreticisi: cephe bölme, tekrar, iki çapa noktası arasına `strut`, yüzeye yerleştirme; rehberdeki ev IR'ından üretilir, ilişkileri kendisi bildirir ve geçer. Kabul: destek yönü/konumu çapalardan türediği için 16,7 mm türü hata oluşamaz; el yapımı baseline ile karşılaştırma.
 - [ ] 3. Oyuna hazır paket: malzemeye göre birleştirme (ev 100 → 6 draw call), LOD0/1/2, collision proxy, paket dosyası (IR, thumbnail, metadata, lisans)
 - [ ] Hareket kontrolü hızı: `motion::depth_into` kaba kuvvet (sandık 14 sn) → BVH
 - [ ] Unity import testi için test projesini yeniden kur (`tools/unity/ForgeGlbTest.cs`), RAM'e dikkat ederek

@@ -1,5 +1,5 @@
 //! Numeric checks the AI can read: size, triangle counts, ground contact, open edges,
-//! inverted parts, disconnected pieces and parts that touch nothing.
+//! inverted parts, disconnected pieces, parts that float and declared relations (crate::semantic).
 
 use crate::build::Built;
 use glam::Vec3;
@@ -29,6 +29,11 @@ pub struct Report {
     pub parts: usize,
     pub materials: Vec<String>,
     pub ground: String,
+    /// "all N parts reach the ground" or how many float: from exact surface contacts, not bounding boxes
+    pub support: String,
+    /// relations the scene declares (rel.contact / rel.supports / rel.connects), checked on the geometry
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub relations: Vec<crate::semantic::RelResult>,
     pub warnings: Vec<String>,
     pub notes: Vec<String>,
     /// "all parts" or the parts without texture coordinates
@@ -65,7 +70,6 @@ fn is_zero(n: &usize) -> bool {
 pub fn check(b: &Built) -> Report {
     let mut warnings = Vec::new();
     let mut part_list = Vec::new();
-    let mut boxes: Vec<(Vec3, Vec3)> = Vec::new();
     let (mut tris, mut verts) = (0usize, 0usize);
     // topology is checked on closed surfaces; cards (open ribbons) are counted apart
     let world = b.world_surfaces();
@@ -109,7 +113,6 @@ pub fn check(b: &Built) -> Report {
             warnings.push(format!("'{}' ({}) produced no triangles", p.path, p.kind));
             continue;
         }
-        boxes.push((lo, hi));
         part_list.push(PartReport { path: p.path.clone(), kind: p.kind, tris: ptris, size: r3(hi - lo), center: r3((lo + hi) * 0.5) });
         let mut edges: HashMap<(u32, u32), u32> = HashMap::new();
         for t in &tri_ids {
@@ -152,18 +155,9 @@ pub fn check(b: &Built) -> Report {
             }
         }
     }
-    // parts that touch nothing (bounding boxes 2 mm apart from every other part and from the ground, y = 0)
-    if boxes.len() > 1 {
-        let tol = Vec3::splat(0.002);
-        for (i, (alo, ahi)) in boxes.iter().enumerate() {
-            let on_ground = alo.y <= tol.y;
-            let touches = on_ground
-                || boxes.iter().enumerate().any(|(j, (blo, bhi))| j != i && (alo.cmple(*bhi + tol).all() && blo.cmple(*ahi + tol).all()));
-            if !touches {
-                warnings.push(format!("'{}' is floating: it touches neither another part nor the ground", part_list[i].path));
-            }
-        }
-    }
+    // parts that float and declared relations, from exact surface distances (crate::semantic)
+    let sem = crate::semantic::analyze(b, &world);
+    warnings.extend(sem.warnings);
     let (lo, hi) = b.bounds().unwrap_or((Vec3::ZERO, Vec3::ZERO));
     let size = hi - lo;
     let ground = if lo.y.abs() <= 0.002 {
@@ -213,6 +207,8 @@ pub fn check(b: &Built) -> Report {
         parts: b.parts.len(),
         materials,
         ground,
+        support: sem.support,
+        relations: sem.relations,
         warnings,
         notes: b.notes.clone(),
         uv,

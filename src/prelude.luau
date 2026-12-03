@@ -2070,6 +2070,65 @@ function params(decl)
 	})
 end
 
+-- ------------------------------------------------------------ relations (checked on the built geometry)
+-- rel.contact(a, b): a and b touch. rel.supports(a, b): a touches b and reaches lower (b rests on a).
+-- rel.connects(member, a, b): each end of the member (strut, beam, leg, bracket) touches a or b.
+-- Names are part or group names (or paths); a node with a name works too. Options: { hard = false }.
+local RELS = {}
+
+local function rel_ref(v, what)
+	if type(v) == "string" and v ~= "" then
+		return v
+	end
+	if is_node(v) and type(v.name) == "string" then
+		return v.name
+	end
+	fail("'" .. what .. "' must be a part or group name, or a node that has a name")
+	return ""
+end
+
+local function rel_fn(kind, ntargets)
+	return function(...)
+		local args = { ... }
+		local at = nil
+		if debug and debug.info then
+			local src, line = debug.info(2, "sl")
+			if src and line then
+				at = (string.gsub(tostring(src), "^[@=]", "")) .. ":" .. tostring(line)
+			end
+		end
+		local ok, res = pcall(function()
+			local part = rel_ref(args[1], "part")
+			local to = {}
+			for i = 1, ntargets do
+				to[i] = rel_ref(args[i + 1], "target " .. i)
+			end
+			local opts = args[ntargets + 2]
+			if opts == nil then
+				opts = {}
+			end
+			if type(opts) ~= "table" or is_node(opts) then
+				fail("options must be a table, e.g. { hard = false }")
+			end
+			for k in pairs(opts) do
+				if k ~= "hard" then
+					fail("unknown option '" .. tostring(k) .. "' (hard)")
+				end
+			end
+			table.insert(RELS, { kind = kind, part = part, to = to, hard = bool(opts.hard, true, "hard"), at = at })
+		end)
+		if not ok then
+			error("rel." .. kind .. ": " .. tostring(res), 2)
+		end
+	end
+end
+
+rel = {
+	contact = rel_fn("contact", 1),
+	supports = rel_fn("supports", 1),
+	connects = rel_fn("connects", 2),
+}
+
 function __finalize(ret)
 	if next(PARAM_OVERRIDES) ~= nil and not params_called then
 		error("[E_PARAM] --param given, but the scene declares no params{}", 0)
@@ -2093,5 +2152,5 @@ function __finalize(ret)
 	else
 		error("[E_PARAM] the scene script returned a " .. type(ret) .. "; return a node", 0)
 	end
-	return { root = root, materials = MATS, clips = CLIPS, params = PARAM_DECL }
+	return { root = root, materials = MATS, clips = CLIPS, params = PARAM_DECL, relations = RELS }
 end
