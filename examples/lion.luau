@@ -9,6 +9,7 @@ local P = params{
 	length = { 1.0, 0.85, 1.2, "whole animal length (z)" },
 	head = { 1.2, 1.0, 1.45, "head size" },
 	head_pitch = { 7, -5, 20, "head pitch in degrees, + = nose down" },
+	head_low = { 0, 0, 0.25, "head carried lower, in metres (neck slopes down)" },
 	mane = { 1.0, 0.5, 1.4, "mane volume (root ring radius, lock thickness)" },
 	mane_len = { 1.0, 0.6, 1.5, "mane lock length" },
 	fur_light = { 1.0, 0.75, 1.25, "coat lightness" },
@@ -52,7 +53,7 @@ local amber    = mat{ name = "eye", color = "#c99224", rough = 0.2 }
 -- skeleton (world joint positions; legs for the left side +X, mirrored to the right)
 local rig = quadruped{
 	hips = { 0, 0.91, -0.46 }, spine = { 0, 0.91, -0.08 }, chest = { 0, 0.93, 0.30 },
-	neck = { 0, 1.04, 0.5 }, head = { 0, 1.15, 0.79 },
+	neck = { 0, 1.04 - 0.4 * P.head_low, 0.5 }, head = { 0, 1.15 - P.head_low, 0.79 },
 	-- tail: one smooth curve hanging low, the tip curling up (7 bones, so it bends like a chain)
 	tail = { { 0, 1.0, -0.64 }, { 0, 0.886, -0.766 }, { 0, 0.76, -0.865 }, { 0, 0.63, -0.94 }, { 0, 0.515, -1.001 },
 		{ 0, 0.433, -1.075 }, { 0, 0.402, -1.16 } },
@@ -106,7 +107,7 @@ do
 	-- pi / 2 on the left side, pi under the throat (the right side is the mirror image). Locks root just
 	-- under the surface of the mane volume and sweep back and down along it, overlapping like shingles, in three
 	-- clump sizes; their tips flick outwards so the lower edge breaks into uneven tufts.
-	local A0, A1 = { 0, 1.12, 0.72 }, { 0, 1.0, 0.28 }
+	local A0, A1 = { 0, 1.12 - P.head_low, 0.72 }, { 0, 1.0, 0.28 }
 	local t = norm(add(A1, mul(A0, -1)))
 	local up = norm(add({ 0, 1, 0 }, mul(t, -t[2])))
 	local rings = { 0, 0.16, 0.33, 0.5, 0.67, 0.84 }
@@ -145,7 +146,7 @@ do
 	-- beard: a few locks under the jaw, hanging down and back between the cheek ruffs
 	for k = 0, 2 do
 		local x = 0.035 + 0.04 * k
-		lock(locks, { x, 1.03, 0.86 - 0.03 * k }, { 0.15 + 0.2 * k, -1, -0.35 }, 0.15 - 0.02 * k, 0.05, "head", mane_g, 0.1,
+		lock(locks, { x, 1.03 - P.head_low, 0.86 - 0.03 * k }, { 0.15 + 0.2 * k, -1, -0.35 }, 0.15 - 0.02 * k, 0.05, "head", mane_g, 0.1,
 			{ 0, 0.1, 0.1 }, 0.03)
 	end
 end
@@ -197,7 +198,7 @@ local function scaled(list, o, k, d, pitch)
 	return list
 end
 -- pitch: positive X rotation turns +Z (the nose) down
-local HEAD_O, HEAD_K, HEAD_DZ, HEAD_PITCH = { 0, 1.19, 0.86 }, P.head, { 0, -0.03, -0.075 }, P.head_pitch
+local HEAD_O, HEAD_K, HEAD_DZ, HEAD_PITCH = { 0, 1.19, 0.86 }, P.head, { 0, -0.03 - P.head_low, -0.075 }, P.head_pitch
 local face_shapes = scaled({
 	-- head: broad skull with a flat top, a heavy brow over forward-facing eyes, cheekbones, a long convex nose
 	-- bridge ending in a broad flat nose, a square blunt muzzle with the upper lips (whisker pads) hanging below
@@ -288,14 +289,14 @@ return group{ name = "lion", scale = { P.width, P.height, P.length },
 		S.sphere{ bone = "foot_L", at = { 0.242, 0.033, -0.565 }, r = 0.033, blend = 0.012, mirror = "x" },
 		S.noise{ amp = 0.003, size = 0.03, kind = "bumps", seed = 21 },
 		-- neck under the mane
-		S.capsule{ bone = "neck", a = { 0, 1.0, 0.4 }, b = { 0, 1.11, 0.7 }, r = 0.18, blend = 0.12 },
+		S.capsule{ bone = "neck", a = { 0, 1.0, 0.4 }, b = { 0, 1.11 - P.head_low, 0.7 }, r = 0.18, blend = 0.12 },
 		face_shapes,
 		-- mane volume under the locks
-		S.ellipsoid{ bone = "neck", at = { 0, 1.06, 0.57 }, r = { 0.27, 0.3, 0.3 }, blend = 0.1, mat = mane_m,
+		S.ellipsoid{ bone = "neck", at = { 0, 1.06 - 0.6 * P.head_low, 0.57 }, r = { 0.27, 0.3, 0.3 }, blend = 0.1, mat = mane_m,
 			noise = { amp = 0.02, size = 0.06, kind = "strands", seed = 2 } },
-		S.ellipsoid{ bone = "head", at = { 0, 1.25, 0.71 }, r = { 0.21, 0.12, 0.15 }, blend = 0.08, mat = mane_m,
+		S.ellipsoid{ bone = "head", at = { 0, 1.25 - P.head_low, 0.71 }, r = { 0.21, 0.12, 0.15 }, blend = 0.08, mat = mane_m,
 			noise = { amp = 0.02, size = 0.05, kind = "strands", seed = 3 } },                                   -- crown
-		S.ellipsoid{ bone = "head", at = { 0.165, 1.09, 0.78 }, r = { 0.11, 0.18, 0.12 }, blend = 0.06, mat = mane_g, mirror = "x",
+		S.ellipsoid{ bone = "head", at = { 0.165, 1.09 - P.head_low, 0.78 }, r = { 0.11, 0.18, 0.12 }, blend = 0.06, mat = mane_g, mirror = "x",
 			noise = { amp = 0.015, size = 0.05, kind = "strands", seed = 4 } },                                  -- sideburns
 		S.ellipsoid{ bone = "chest", at = { 0, 0.9, 0.52 }, r = { 0.2, 0.25, 0.17 }, blend = 0.1, mat = mane_d,
 			noise = { amp = 0.02, size = 0.06, kind = "strands", seed = 5 } },                                   -- chest

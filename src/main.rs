@@ -239,6 +239,9 @@ enum Cmd {
         /// Scenes built at the same time (each build is also multithreaded)
         #[arg(long, default_value_t = 4)]
         par: usize,
+        /// Pose every job with this clip at the job's "phase" (0..1 of the clip)
+        #[arg(long)]
+        clip: Option<String>,
         #[arg(short, long)]
         out: Option<PathBuf>,
     },
@@ -367,9 +370,13 @@ struct Job {
     id: String,
     #[serde(default)]
     params: script::Overrides,
+    /// With --clip: where in the clip to pose, 0..1 of its length
+    #[serde(default)]
+    phase: f32,
 }
 
-fn batch(scene: &Path, jobs: &Path, cams: &str, size: u32, mode: &str, par: usize, out: &Option<PathBuf>) -> Result<()> {
+#[allow(clippy::too_many_arguments)]
+fn batch(scene: &Path, jobs: &Path, cams: &str, size: u32, mode: &str, par: usize, clip: Option<&str>, out: &Option<PathBuf>) -> Result<()> {
     use rayon::prelude::*;
     use std::io::{BufRead, Write};
     let reader: Box<dyn BufRead> = if jobs.as_os_str() == "-" {
@@ -423,7 +430,14 @@ fn batch(scene: &Path, jobs: &Path, cams: &str, size: u32, mode: &str, par: usiz
         for (j, (b, ms_build)) in chunk_jobs.iter().zip(built) {
             let t = Instant::now();
             let res = b.and_then(|b| {
-                let sc = rd.upload(&b);
+                let sc = match clip {
+                    Some(c) => {
+                        let ci = b.clip_index(Some(c))?;
+                        let len = b.clips[ci].length;
+                        rd.upload_with(&b, &b.pose(ci, j.phase.clamp(0.0, 1.0) * len), None)
+                    }
+                    None => rd.upload(&b),
+                };
                 for (cn, yaw, pitch) in &cam_list {
                     let cam = render::orbit_cam(sc.bmin, sc.bmax, *yaw, *pitch, 1.0, 1.0);
                     let img = rd.render(&sc, &cam, size, size, &opts)?;
@@ -459,7 +473,7 @@ fn run() -> Result<()> {
             let desc = script::run_file(&scene, overrides())?;
             println!("{}", serde_json::to_string_pretty(&desc.params)?);
         }
-        Cmd::Batch { scene, jobs, cams, size, mode, par, out } => batch(&scene, &jobs, &cams, size, &mode, par, &out)?,
+        Cmd::Batch { scene, jobs, cams, size, mode, par, clip, out } => batch(&scene, &jobs, &cams, size, &mode, par, clip.as_deref(), &out)?,
         Cmd::Api => {
             print!("{}", include_str!("api.md"));
         }

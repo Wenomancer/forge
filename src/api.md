@@ -208,7 +208,8 @@ forge sprites <scene> --pixel [--size 48] [--colors 16] [--outline shade|dark|no
 forge params <scene>         # declared knobs as JSON
 forge batch <scene> --jobs jobs.jsonl [--cams side=-90:5,front=0:5,q34=-40:20] [--size 224] [--par 4] [-o dir]
                              # many knob settings in one process: each line {"id": "a1", "params": {...}} writes
-                             # <dir>/<id>.<cam>.png (transparent background, alpha = silhouette), one JSON line per job
+                             # <dir>/<id>.<cam>.png (transparent background, alpha = silhouette), one JSON line per job;
+                             # --clip walk poses each job at its "phase" (0..1 of the clip)
 --param name=value | --params file.json   # knob values (any command)
 --draft [3]                  # draft quality: sculpt voxels 3x coarser, no triangle reduction or baked occlusion
                              # (lion: 12 s -> ~0.5 s); for previews and data, never for delivery
