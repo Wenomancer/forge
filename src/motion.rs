@@ -25,6 +25,13 @@ pub struct FootReport {
     pub planted: f32,
     pub slide_m: f32,
     pub min_y: f32,
+    /// highest point in its swings (m above the ground)
+    pub lift_m: f32,
+    /// worst swing: share of its distance (in the ground's frame) covered low, fastest horizontal speed as a
+    /// multiple of the clip's ground speed, and how fast it comes down onto the ground (m/s)
+    pub low_share: f32,
+    pub peak_x: f32,
+    pub land_mps: f32,
 }
 
 /// Foot tolerances: planted = within 2 mm of the ground; sliding more than 5 mm while planted,
@@ -137,7 +144,96 @@ fn point_seg(p: Vec3, a: Vec3, b: Vec3) -> f32 {
 /// of one limb, nudged 2 mm outwards, should be outside the closed skin; inside it with the other limb's skin as the
 /// nearest surface (not counting its own) means it passed into that limb. Returns the deepest such point's distance
 /// to the other limb's surface (None below 5 mm).
-fn skin_crossing(b: &Built, pose: &[Mat4], bone_a: usize, bone_b: usize) -> Option<f32> {
+/// `cap_a` / `cap_b`: each bone's segment and core radius in this pose. A point counts only if it is also within
+/// 1.6 core radii of the other bone, i.e. in that limb's flesh: skin folded into the trunk at a hip or shoulder,
+/// next to the other limb's equally folded skin, is not a crossing.
+struct Swing {
+    lift: f32,
+    low_h: f32,
+    low_share: f32,
+    peak_x: f32,
+    peak_h: f32,
+    land: f32,
+    land_t: f32,
+}
+
+/// The worst of a foot's swings (runs of lifted samples between planted ones, wrapping round a looping clip),
+/// in the ground's frame. "Low" = below half the swing's lift, but at least 5% of the root's height.
+fn swing_stats(pts: &[Vec3], times: &[f32], planted: &[bool], c: &crate::build::Clip, ground: f32, root_h: f32) -> Option<Swing> {
+    let n = pts.len();
+    let first = planted.iter().position(|x| *x)?;
+    if planted.iter().all(|x| *x) || n < 4 {
+        return None;
+    }
+    // one pass starting at a planted sample; a looping clip's last sample repeats its first, so drop it and
+    // carry the samples before `first` round to the end, one cycle later
+    let m = if c.looping && n > 1 { n - 1 } else { n };
+    let shift = c.speed * c.length;
+    let mut seq: Vec<(f32, Vec3, bool)> = Vec::new();
+    for k in first..m {
+        seq.push((times[k], pts[k], planted[k]));
+    }
+    if c.looping {
+        for k in 0..=first {
+            seq.push((times[k] + c.length, pts[k] + shift, planted[k]));
+        }
+    }
+    let gs = Vec3::new(c.speed.x, 0.0, c.speed.z).length();
+    let mut worst: Option<Swing> = None;
+    let mut k = 0;
+    while k < seq.len() {
+        if seq[k].2 {
+            k += 1;
+            continue;
+        }
+        let a = k - 1; // last planted before the swing (seq starts planted)
+        let mut e = k;
+        while e < seq.len() && !seq[e].2 {
+            e += 1;
+        }
+        if e >= seq.len() {
+            break; // the swing does not land inside the clip
+        }
+        let run = &seq[a..=e];
+        let lift = run.iter().map(|x| x.1.y - ground).fold(0.0f32, f32::max);
+        if lift > 0.01 {
+            let low_h = (0.5 * lift).max(0.05 * root_h);
+            let (mut dist, mut low, mut peak_v, mut peak_h) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
+            for w in run.windows(2) {
+                let d = Vec3::new(w[1].1.x - w[0].1.x, 0.0, w[1].1.z - w[0].1.z).length();
+                let h = 0.5 * (w[0].1.y + w[1].1.y) - ground;
+                dist += d;
+                if h < low_h {
+                    low += d;
+                }
+                let v = d / (w[1].0 - w[0].0).max(1e-4);
+                if v > peak_v {
+                    peak_v = v;
+                    peak_h = h;
+                }
+            }
+            let (l0, l1) = (run[run.len() - 2], run[run.len() - 1]);
+            let land = (l0.1.y - l1.1.y) / (l1.0 - l0.0).max(1e-4);
+            let sw = Swing {
+                lift,
+                low_h,
+                low_share: if dist > 1e-4 { low / dist } else { 0.0 },
+                peak_x: if gs > 0.05 { peak_v / gs } else { 0.0 },
+                peak_h,
+                land,
+                land_t: l1.0 % c.length.max(1e-4),
+            };
+            let bad = |x: &Swing| x.low_share + x.peak_x / 5.0 + x.land;
+            if worst.as_ref().map_or(true, |w| bad(&sw) > bad(w)) {
+                worst = Some(sw);
+            }
+        }
+        k = e;
+    }
+    worst
+}
+
+fn skin_crossing(b: &Built, pose: &[Mat4], bone_a: usize, bone_b: usize, cap_a: (Vec3, Vec3, f32), cap_b: (Vec3, Vec3, f32)) -> Option<f32> {
     let mut worst = 0.0f32;
     for (pi, part) in b.parts.iter().enumerate() {
         let Some(sk) = &part.skin else { continue };
@@ -167,7 +263,7 @@ fn skin_crossing(b: &Built, pose: &[Mat4], bone_a: usize, bone_b: usize) -> Opti
             let other = if *j == ja { jb } else { ja };
             // the nearest skin that is not this limb's own must be the other limb's: a point inside the body next to
             // the chest or flank is a fold at its own joint (armpit, groin), not a crossing
-            let (mut d, mut who) = (f32::MAX, usize::MAX);
+            let (mut d, mut who, mut at) = (f32::MAX, usize::MAX, Vec3::ZERO);
             for (t, o) in tris.iter().zip(&owner) {
                 if *o == *j {
                     continue;
@@ -176,9 +272,14 @@ fn skin_crossing(b: &Built, pose: &[Mat4], bone_a: usize, bone_b: usize) -> Opti
                 if dd < d {
                     d = dd;
                     who = *o;
+                    at = (t[0] + t[1] + t[2]) / 3.0;
                 }
             }
-            if who == other {
+            let (c0, c1, cr) = if other == jb { cap_b } else { cap_a };
+            if who == other && point_seg(*p, c0, c1) < cr * 1.6 {
+                if std::env::var("FORGE_DEBUG").is_ok() && d > worst {
+                    eprintln!("crossing: point {:?} of {} inside, {:.3} m from {}'s skin at {:?} (bone_a {})", p, sk.joints[*j], d, sk.joints[other], at, bone_a);
+                }
                 worst = worst.max(d);
             }
         }
@@ -482,6 +583,13 @@ pub fn check_clip(b: &Built, ci: usize) -> MotionReport {
     let mut all = Vec::new();
     crate::build::flat_nodes(&b.root, &mut all);
     let ground = if ground.abs() < 0.01 { 0.0 } else { ground };
+    // the skeleton root's rest height above the ground: the size the swing thresholds scale with
+    let root_h = bones
+        .iter()
+        .find(|x| x.parent.is_none())
+        .map(|rb| rest[b.node_slot(rb.node.id)].transform_point3(Vec3::ZERO).y - ground)
+        .unwrap_or(0.5)
+        .max(0.05);
     let mut feet = Vec::new();
     for cn in all.iter().filter(|x| x.contact) {
         let slot = b.node_slot(cn.id);
@@ -524,7 +632,39 @@ pub fn check_clip(b: &Built, ci: usize) -> MotionReport {
                 break;
             }
         }
-        feet.push(FootReport { name: cn.name.clone(), planted: (share * 100.0).round() / 100.0, slide_m: (slide * 1000.0).round() / 1000.0, min_y: (min_y * 1000.0).round() / 1000.0 });
+        let sw = swing_stats(&pts, &times, &planted, c, ground, root_h);
+        if let Some(st) = &sw {
+            if st.low_share > 0.4 {
+                warnings.push(format!(
+                    "foot '{}' skims: {:.0}% of its swing distance is covered below {:.3} m (half its {:.3} m lift); lift it before it travels",
+                    cn.name, st.low_share * 100.0, st.low_h, st.lift
+                ));
+            }
+            if st.peak_x > 5.0 {
+                warnings.push(format!("foot '{}' darts forward at {:.1}x the ground speed in its swing (5x at most reads as a walk)", cn.name, st.peak_x));
+            }
+            if st.peak_h < 0.5 * st.lift {
+                warnings.push(format!(
+                    "foot '{}' moves fastest only {:.3} m up ({:.0}% of its lift): it should be highest when it is fastest",
+                    cn.name, st.peak_h, 100.0 * st.peak_h / st.lift.max(1e-4)
+                ));
+            }
+            if st.land > 0.5 {
+                warnings.push(format!("t={:.2}s: foot '{}' stamps down at {:.2} m/s (0.5 at most: ease it onto the ground)", st.land_t, cn.name, st.land));
+            }
+        }
+        let r3 = |x: f32| (x * 1000.0).round() / 1000.0;
+        let r2 = |x: f32| (x * 100.0).round() / 100.0;
+        feet.push(FootReport {
+            name: cn.name.clone(),
+            planted: r2(share),
+            slide_m: r3(slide),
+            min_y: r3(min_y),
+            lift_m: sw.as_ref().map_or(0.0, |x| r3(x.lift)),
+            low_share: sw.as_ref().map_or(0.0, |x| r2(x.low_share)),
+            peak_x: sw.as_ref().map_or(0.0, |x| r2(x.peak_x)),
+            land_mps: sw.as_ref().map_or(0.0, |x| r2(x.land)),
+        });
     }
 
     // 5. limbs passing through each other: capsules around limb bones, sized from the skin
@@ -610,7 +750,9 @@ pub fn check_clip(b: &Built, ci: usize) -> MotionReport {
     let mut confirmed = Vec::new();
     for (_, t, i, j) in crossing.iter().take(12) {
         let k = times.iter().position(|x| x == t).unwrap_or(0);
-        if let Some(depth) = skin_crossing(b, &poses[k], bones[*i].node.id, bones[*j].node.id) {
+        let ((a0, a1), (b0, b1)) = (seg(&poses[k], *i), seg(&poses[k], *j));
+        let (ri, rj) = (radius[*i].unwrap_or(0.0), radius[*j].unwrap_or(0.0));
+        if let Some(depth) = skin_crossing(b, &poses[k], bones[*i].node.id, bones[*j].node.id, (a0, a1, ri), (b0, b1, rj)) {
             confirmed.push((depth, *t, *i, *j));
         }
     }
@@ -734,6 +876,18 @@ return group{{ name = "dog", rig,
         // a big bounce
         let w = warn(&dog(r#"clip{ name = "bounce", length = 1, loop = true, { node = "hips", pos = { {0, {0,0.5,-0.3}}, {0.5, {0,0.6,-0.3}}, {1, {0,0.5,-0.3}} } } }"#));
         assert!(w.contains("bobs 0.10"), "{w}");
+    }
+
+    #[test]
+    fn catches_skimming_and_stamping_swings() {
+        // planted for half the cycle, then the paws sweep back 2 cm above the ground: a shuffle
+        let w = warn(&dog(r#"clip{ name = "skim", length = 1, loop = true, speed = {0, 0, -0.4}, { node = "hips", ease = "linear",
+            pos = { {0, {0,0.5,-0.3}}, {0.5, {0,0.5,-0.1}}, {0.55, {0,0.52,-0.12}}, {0.95, {0,0.52,-0.28}}, {1, {0,0.5,-0.3}} } } }"#));
+        assert!(w.contains("foot 'contact_front_L' skims"), "{w}");
+        // lifted 10 cm, then dropped onto the ground in a thirtieth of a second
+        let w = warn(&dog(r#"clip{ name = "stamp", length = 1, loop = true, { node = "hips", ease = "linear",
+            pos = { {0, {0,0.5,-0.3}}, {0.3, {0,0.5,-0.3}}, {0.4, {0,0.6,-0.3}}, {0.9, {0,0.6,-0.3}}, {0.933, {0,0.5,-0.3}}, {1, {0,0.5,-0.3}} } } }"#));
+        assert!(w.contains("stamps down"), "{w}");
     }
 
     #[test]

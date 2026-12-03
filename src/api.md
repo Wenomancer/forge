@@ -119,8 +119,8 @@ local rig = quadruped{                                    -- world positions (m)
   blade = {0.14, 0.98, 0.33},                             -- top of the shoulder blade
   hind  = { {0.17, 0.80, -0.48}, {0.19, 0.46, -0.50}, {0.19, 0.30, -0.76}, {0.19, 0, -0.505} }, -- hip, knee, hock, toe pads
 }
-walk{ rig = rig, stride = 0.75, center = {front = 0.9, hind = 0.5}, offset = {hind = -0.15}, track = {front = 0.14, hind = 0.15},
-      lift = {front = 0.13, hind = 0.11}, bob = 0.02, blade = 0.05, head = 22 }
+walk{ rig = rig, stride = 0.75, center = {front = 0.9, hind = 0.5}, offset = {hind = -0.2}, track = {front = 0.14, hind = 0.15},
+      lift = {front = 0.13, hind = 0.12}, bob = 0.02, blade = 0.05, head = 16 }
 return group{ name = "lion", rig,                          -- the rig sits in the top group, no offset
   sculpt{ name = "body", skin = "hips", bone = "spine", voxel = 0.01, tris = 18000,
     S.ellipsoid{ bone = "scapula_L", at = ..., r = ..., mirror = "x" },   -- each part says which bone carries it
@@ -142,18 +142,20 @@ return group{ name = "lion", rig,                          -- the rig sits in th
   - Paws: each is planted for `duty` of the cycle and slides back `stride` m under the body. `center` places the
     stance (0 = around the rest paw, 1 = under the shoulder/hip), `offset` moves it forward (m), `track` = the paws'
     distance from the middle. At toe-off the heel lifts `roll`° about the toe pads (35-40). In the swing the
-    wrist/hock rises `lift` m in the first 30%, stays up while it travels forward, reaches a little past the
-    landing spot by 85% and drifts back onto it, then comes down (the paw is nearly still over the ground as it
-    lands). The paw flexes `curl`° against the forearm/shin by 30% (front 90-100, hind 40-50: toes trailing),
-    stays folded to 50% and opens by 85%; the toes keep at least 60% of `lift` off the ground through mid-swing.
-    Legs follow by two-bone IK in 3D. Move the hind stance back (`offset = {hind = -0.1..-0.2}`) so the hind paws
-    push off behind the hip instead of being tucked under the belly.
+    toe pads follow their own path: forward on an ease-in-out in the ground's frame (still over the ground at
+    lift-off and touch-down, fastest mid-swing at 1.5x the mean, about 4x the walking speed), up `lift` m on a
+    flat-topped arc (up by 35%, held to 55%, settling at the end; the hind arc 5% later, so its top passes under
+    the hip). The paw flexes `curl`° against the forearm/shin by 30% (front 90-100, hind 35-45: toes trailing),
+    stays folded to 50% and opens by 85%; the wrist/hock goes wherever puts the toes on the path (Newton steps
+    on two-bone IK in 3D). Move the hind stance back (`offset = {hind = -0.15..-0.2}`) so the hind paws push off
+    behind the hip instead of being tucked under the belly.
   - Body: withers and hips each rise `bob` m as their legs pass under them (the back pitches), roll `body_roll`°
     towards the swinging legs, the spine bends `yaw`°, the body shifts `shift` m over the supporting side, the chest
     sinks `blade` m between the shoulder blades in the stance (the blade top stands out) and each blade swings
-    `blade_swing`° with its leg. `head` lowers the neck (deg; the head turns back up 45% of it, so the face
-    looks ahead), `nod` dips it just after each front footfall. Visible at sprite size: bob 0.02, blade 0.05,
-    body_roll 4-5, shift 0.025 (bob is checked: under 5% of the hip height).
+    `blade_swing`° with its leg. The head is steadied: `head` lowers its carriage (deg of neck bend at rest), its
+    joint follows only 30% of the withers' rise and fall, `nod` dips it 0.4 cm per degree just after each front
+    footfall, and the neck bends to put it there while the head keeps one downward look (55% of `head`). Visible
+    at sprite size: bob 0.02, blade 0.05, body_roll 4-5, shift 0.025 (bob is checked: under 5% of the hip height).
   - Tail: swings `sway`° at the tip, each segment `lag` seconds behind the one before (0.04-0.06), and bounces
     `bounce`° against the hips' rise and fall (it follows them a quarter beat late).
   - Numbers per leg can be `{front =, hind =}`. `phase` = touch-down of each paw (fraction of the cycle); the default
@@ -165,7 +167,11 @@ return group{ name = "lion", rig,                          -- the rig sits in th
   speed counts), goes more than 3 mm below y = 0, stands still above it (floating) or never touches it; limbs that
   pass through each other (leg vs leg, tail or head vs leg: capsules around the bones find candidates, then points of
   one limb's skin found inside the body next to the other limb's skin confirm it, with the depth); the root bone
-  bobbing more than 5% of its height. The report lists each foot (planted share, slide, lowest point) and `bob_m`.
+  bobbing more than 5% of its height. Swings, in the ground's frame: a foot that covers over 40% of its swing
+  distance low (below half its lift, at least 5% of the root height: skimming), darts forward faster than 5x the
+  ground speed, moves fastest below half its lift, or comes down faster than 0.5 m/s (stamping). The report
+  lists each foot (planted share, slide, lowest point, `lift_m`, `low_share`, `peak_x`, `land_mps`) and `bob_m`.
+  Judge sprites from 12 frames a cycle: 8 frames alias a 1.2 s walk (paws jump, the bob toggles).
 
 ## Commands
 ```

@@ -1498,8 +1498,11 @@ function walk(p)
 					W, R1, R2, R3, miss = stance_solve(leg, u, S, Rp)
 					out.miss = math.max(out.miss, miss)
 				else
-					-- swing: the end joint travels from lift-off to touch-down on a quick-up, long-reach path, and the
-					-- paw flexes against the forearm / shin (toes trailing) then opens to its touch-down angle
+					-- swing: the toe pads follow their own path, still over the ground at lift-off and touch-down:
+					-- forward on an ease-in-out in the ground's frame (fastest mid-swing, 1.5x the mean), height on
+					-- a flat-topped arc (up by 35%, held to 55%, settling at the end; the hind arc 5% later, so its
+					-- top passes under the hip instead of behind it); the paw flexes against the forearm / shin
+					-- (toes trailing) and opens again, and the wrist / hock goes wherever puts the toes on the path
 					local s = (u - duty) / (1 - duty)
 					local t0 = t - s * (1 - duty) * T
 					local t1 = t0 + (1 - duty) * T
@@ -1508,15 +1511,12 @@ function walk(p)
 					local J0, _, R20, R30 = stance_solve(leg, duty - 1e-6, S0, Rp0)
 					local J1, _, R21, R31 = stance_solve(leg, 0, S1, Rp1)
 					local q0, q1 = to_euler(mmul(mT(R20), R30)), to_euler(mmul(mT(R21), R31))
-					-- the joint rises quickly, stays up while it travels forward, reaches a little past the landing
-					-- spot by 85% and drifts back onto it (nearly still over the ground), then comes down
-					local up = smooth(s / 0.3) * (1 - smooth((s - 0.7) / 0.3))
-					local pr = smooth((s - 0.05) / 0.78)
-					pr = pr + 0.06 * math.sin(math.pi * math.clamp((s - 0.55) / 0.45, 0, 1))
-					W = {
-						J0[1] + (J1[1] - J0[1]) * pr + leg.sx * 0.02 * math.sin(math.pi * s),
-						J0[2] + (J1[2] - J0[2]) * smooth(s) + lift[leg.kind] * up,
-						J0[3] + (J1[3] - J0[3]) * pr,
+					local z0 = leg.cz - stride / 2
+					local late = leg.kind == "hind" and 0.05 or 0
+					local target = {
+						leg.tx + leg.sx * 0.02 * math.sin(math.pi * s),
+						leg.P[4][2] + lift[leg.kind] * smooth(s / (0.35 + late)) * (1 - smooth((s - 0.55 - late) / (0.45 - late))),
+						z0 + (stride / duty) * smooth(s) - stride * (1 - duty) / duty * s,
 					}
 					-- the paw folds fully by 30%, stays folded through mid-swing and opens between 50% and 85%
 					local flex = curl[leg.kind]
@@ -1528,29 +1528,74 @@ function walk(p)
 					else
 						fx = flex + (q1[1] - flex) * smooth((s - 0.5) / 0.35)
 					end
-					-- the toes stay clear of the ground: 60% of the lift from a quarter of the swing until 82%, so the
-					-- paw comes down only at the end, over its landing spot
-					local clear = math.max(0.012, 0.6 * lift[leg.kind] * smooth(s / 0.25) * (1 - smooth((s - 0.82) / 0.18)))
 					local local3 = euler(fx, q0[2] + (q1[2] - q0[2]) * s, q0[3] + (q1[3] - q0[3]) * s)
-					-- keep the dangling toes off the ground: raise the joint and solve again
-					for _ = 1, 3 do
-						R1, R2 = ik(leg, S, Rp, W)
-						R3 = mmul(R2, local3)
-						local toe = vadd(ik_end(leg, S, W), mv(R3, vsub(leg.P[4], leg.P[3])))
-						if toe[2] >= clear then
+					local d = vsub(leg.P[4], leg.P[3])
+					local function toe_at(Wt)
+						local a1, a2 = ik(leg, S, Rp, Wt)
+						local a3 = mmul(a2, local3)
+						return vadd(ik_end(leg, S, Wt), mv(a3, d)), a1, a2, a3
+					end
+					-- Newton steps on the end joint (numeric Jacobian), starting from the joint's own path
+					W = vadd(vadd(J0, vmul(vsub(J1, J0), smooth(s))), { 0, lift[leg.kind] * math.sin(math.pi * s), 0 })
+					local toe
+					toe, R1, R2, R3 = toe_at(W)
+					for _ = 1, 8 do
+						local r = vsub(toe, target)
+						if vlen(r) < 2e-4 then
 							break
 						end
-						W[2] = W[2] + clear - toe[2]
+						local J = {}
+						for k = 1, 3 do
+							local Wk = { W[1], W[2], W[3] }
+							Wk[k] = Wk[k] + 1e-3
+							local tk = toe_at(Wk)
+							J[k] = vmul(vsub(tk, toe), 1e3) -- column k
+						end
+						-- solve [J1 J2 J3] dx = -r (Cramer)
+						local det = vdot(J[1], vcross(J[2], J[3]))
+						if math.abs(det) < 1e-9 then
+							break
+						end
+						local nr = vmul(r, -1)
+						local dx = {
+							vdot(nr, vcross(J[2], J[3])) / det,
+							vdot(J[1], vcross(nr, J[3])) / det,
+							vdot(J[1], vcross(J[2], nr)) / det,
+						}
+						local step = vlen(dx)
+						if step > 0.08 then
+							dx = vmul(dx, 0.08 / step)
+						end
+						W = vadd(W, dx)
+						toe, R1, R2, R3 = toe_at(W)
 					end
 				end
 				out[leg.bones[1]] = { rot = to_euler(mmul(mT(Rp), R1)) }
 				out[leg.bones[2]] = { rot = to_euler(mmul(mT(R1), R2)) }
 				out[leg.bones[3]] = { rot = to_euler(mmul(mT(R2), R3)) }
 			end
-			-- neck: lowered head, nod after each front footfall, steadied against the body's yaw
-			out.neck = { rot = { headlow + nod * math.cos(2 * TWO_PI * cyc(t, phase.front_L + 0.05)), math.deg(b.yaw_h) * 0.7, 0 } }
-			-- the head turns back up part of the way, so the face looks ahead instead of at the ground
-			out.head = { rot = { -0.45 * headlow, 0, 0 } }
+			-- neck and head: the head is steadied. Its joint follows only 30% of the withers' rise and fall and
+			-- dips a little just after each front footfall; the neck bends to put it there, and the head keeps a
+			-- fixed downward look (55% of the lowering), straight ahead
+			local beat = 0.5 + 0.5 * math.cos(2 * TWO_PI * cyc(t, phase.front_L + 0.06))
+			local nw = vadd(b.cp, mv(b.Rc, vsub(info.N, info.C)))
+			local hv = vsub(info.HD, info.N)
+			local want = info.N[2] + mv(rotx(math.rad(headlow)), hv)[2] + 0.3 * (nw[2] - info.N[2]) - 0.004 * nod * beat
+			local nyaw = math.deg(b.yaw_h) * 0.7
+			local lo_a, hi_a = -40, 85
+			for _ = 1, 24 do
+				local mid = (lo_a + hi_a) / 2
+				local y = nw[2] + mv(mmul(b.Rc, euler(mid, nyaw, 0)), hv)[2]
+				if y > want then
+					lo_a = mid
+				else
+					hi_a = mid
+				end
+			end
+			local na = (lo_a + hi_a) / 2
+			out.neck = { rot = { na, nyaw, 0 } }
+			local look = rotx(math.rad(0.55 * headlow + 0.6 * nod * beat))
+			out.head = { rot = to_euler(mmul(mT(mmul(b.Rc, euler(na, nyaw, 0))), look)) }
 			-- tail: swing increasing towards the tip, each segment lagging the one before
 			local n = #info.tail
 			local wsum = 0
