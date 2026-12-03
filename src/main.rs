@@ -2,6 +2,7 @@
 
 mod build;
 mod cards;
+mod fur;
 mod check;
 mod decimate;
 mod gltf;

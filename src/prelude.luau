@@ -781,7 +781,58 @@ local function collect_cards(list, out)
 	end
 end
 
-sculpt = ctor("sculpt", { voxel = true, parts = true, refine = true, tris = true, noise = true, ao = true, skin = true, bone = true, cards = true }, function(p)
+-- fur = { mat =, count =, len = { min, max }, w = { root, tip }, comb = {x,y,z}, lift =, twist =, on = { mats }, seed =, shade = }
+local FUR_KEYS = { mat = true, count = true, len = true, w = true, comb = true, lift = true, twist = true, on = true, seed = true, shade = true }
+local function fur_desc(f)
+	if type(f) ~= "table" then
+		fail("'fur' must be a table, e.g. fur = { mat = furcard, count = 6000, len = { 0.02, 0.04 }, comb = { 0, -0.3, -1 } }")
+	end
+	for k in pairs(f) do
+		if not FUR_KEYS[k] then
+			fail("fur: unknown key '" .. tostring(k) .. "' (mat, count, len, w, comb, lift, twist, on, seed, shade)")
+		end
+	end
+	local m = matref(f.mat)
+	if m == nil then
+		fail("fur.mat: the cards' material is needed (a textured one, e.g. mat{ tex = { kind = 'hair' } })")
+	end
+	local len = f.len or { 0.02, 0.04 }
+	if type(len) == "number" then
+		len = { len, len }
+	end
+	local w = f.w or { 0.012, 0.004 }
+	if type(w) == "number" then
+		w = { w, w }
+	end
+	local on = {}
+	for i, x in ipairs(f.on or {}) do
+		on[i] = matref(x)
+	end
+	local d = {
+		mat = m,
+		count = num(f.count, 4000, "fur.count", 1),
+		len = { num(len[1], nil, "fur.len[1]", 0.001), num(len[2], nil, "fur.len[2]", 0.001) },
+		w = { num(w[1], nil, "fur.w[1]", 0), num(w[2], nil, "fur.w[2]", 0) },
+		comb = v3(f.comb or { 0, -0.3, -1 }, nil, "fur.comb"),
+		lift = num(f.lift, 0.3, "fur.lift", 0),
+		twist = num(f.twist, 0.5, "fur.twist", 0),
+		on = on,
+		seed = num(f.seed, 0, "fur.seed", 0),
+		shade = num(f.shade, 0.6, "fur.shade", 0),
+	}
+	if d.lift > 1 then
+		fail("fur.lift must be 0..1")
+	end
+	if d.shade > 1 then
+		fail("fur.shade must be 0..1")
+	end
+	if d.len[2] < d.len[1] then
+		fail("fur.len must be { shortest, longest }")
+	end
+	return d
+end
+
+sculpt = ctor("sculpt", { voxel = true, parts = true, refine = true, tris = true, noise = true, ao = true, skin = true, bone = true, cards = true, fur = true }, function(p)
 	local parts = {}
 	local n = make_node(p, { kind = "group" }, parts)
 	if p.parts ~= nil then
@@ -838,6 +889,9 @@ sculpt = ctor("sculpt", { voxel = true, parts = true, refine = true, tris = true
 		if #cs > 0 then
 			n.geo.cards = cs
 		end
+	end
+	if p.fur ~= nil then
+		n.geo.fur = fur_desc(p.fur)
 	end
 	return n
 end)

@@ -188,12 +188,14 @@ fn fs_main(i: VOut, @builtin(front_facing) ff: bool) -> FOut {
     }
     let l = normalize(u.key_dir.xyz);
 
+    // the triangle's own facing (a card's shading normal may be the skin's under it)
+    let gn = normalize(cross(dpdx(i.wpos), dpdy(i.wpos)));
     // cards: alpha sharpened to about one pixel of falloff, turned into MSAA coverage (alpha to coverage
     // without changing the colour's alpha), rotated per pixel so overlapping cards fill different samples
     var mask = 0xffffffffu;
     if (i.tl.x >= 0.0) {
         // a card seen edge-on is a sliver of streaks: thin it out as it turns away
-        let edge_on = smoothstep(0.06, 0.3, abs(dot(normalize(i.nrm), v)));
+        let edge_on = smoothstep(0.06, 0.3, abs(dot(gn, v)));
         let a = clamp((tc.a - i.tl.y) / max(fa, 1e-4) + 0.5, 0.0, 1.0) * edge_on;
         let n = u32(round(a * 4.0));
         if (n == 0u) {
@@ -226,7 +228,9 @@ fn fs_main(i: VOut, @builtin(front_facing) ff: bool) -> FOut {
     }
 
     var n = normalize(i.nrm);
-    if (!ff) {
+    // a card whose shading normal is the skin's (it stands across it: fur) keeps it on both sides
+    let skin_n = i.tl.x >= 0.0 && abs(dot(n, gn)) < 0.5;
+    if (!ff && !skin_n) {
         n = -n;
     }
     let mode = u.p0.x;
@@ -276,7 +280,7 @@ fn fs_main(i: VOut, @builtin(front_facing) ff: bool) -> FOut {
     let f0 = mix(vec3<f32>(0.04), base, metal);
     c += base * (1.0 - metal) * env(n, 1.0) * 0.30 * amb;
     c += env(reflect(-v, n), rough) * env_brdf(f0, rough, nv) * 0.55 * amb;
-    if (!ff && mode > 0.5 && mode < 1.5) {
+    if (!ff && !skin_n && mode > 0.5 && mode < 1.5) {
         // clay mode shows back faces in magenta: inside-out or open geometry
         c = mix(c, vec3<f32>(0.9, 0.1, 0.4), 0.6);
     }

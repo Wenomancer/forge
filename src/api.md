@@ -103,6 +103,15 @@ colour patches). Each card follows the bone under its root. Cards are open: the 
 (`check` counts them as `card_tris`). Lay them like shingles over a smaller sculpted volume of a darker colour, so
 gaps read as depth; strand noise on big volumes reads as clay. Lists of cards can be nested.
 
+Fur (a short coat, grass on a mound, moss): `sculpt{ ..., fur = { mat = furcard, count = 10000, len = { 0.03, 0.06 },
+w = { 0.012, 0.005 }, comb = {0, -0.4, -1}, lift = 0.3, twist = 0.3, on = { coat, belly }, seed = 0, shade = 0.75 } }`
+grows `count` cards (a draft a sixth) spread evenly by area over the surface of the materials in `on` (all if left
+out), each leaning along `comb` laid into the surface (`lift` 0 lies flat, 1 stands straight out), bending towards
+it at the tip, standing across the surface and turned by up to `twist` radians. A card takes the colour under its
+root (paints and baked `ao` included; its tint divides out the card material's colour) and shades with the skin's
+normal, so it blends with the surface and shows as fuzz along the outline, where real fur shows. No card reaches
+below the surface's lowest point (feet stay on the ground; the walk check judges the ground without cards).
+
 ## Helpers
 - `mirror(node, "x")` → `{node, mirroredCopy}` (put it in a group). `leg_L` becomes `leg_R`.
 - `array(node, {count = 5, step = {0.3, 0, 0}})` → list of copies.

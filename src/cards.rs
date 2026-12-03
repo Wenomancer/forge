@@ -27,6 +27,7 @@ pub fn ribbon(m: &mut Mesh, anchor: &mut Vec<Vec3>, c: &CardDesc, path: &str) ->
     let face = Vec3::from_array(c.face).normalize_or(Vec3::Y);
     let shade = c.shade.clamp(0.0, 1.0);
     let tint = Vec3::from_array(c.tint.unwrap_or([1.0; 3])).max(Vec3::ZERO);
+    let shade_n = c.nrm.map(|n| Vec3::from_array(n).normalize_or(face));
     let base = m.pos.len() as u32;
     let n = p.len();
     for i in 0..n {
@@ -45,7 +46,7 @@ pub fn ribbon(m: &mut Mesh, anchor: &mut Vec<Vec3>, c: &CardDesc, path: &str) ->
         let col = tint * (shade + (1.0 - shade) * v.sqrt());
         for (k, sign) in [(0.0f32, -1.0f32), (1.0, 1.0)] {
             m.pos.push(p[i] + side * (hw * sign));
-            m.nrm.push(nrm);
+            m.nrm.push(shade_n.unwrap_or(nrm));
             m.uv.push(Vec2::new(k, v));
             m.col.push(col);
             anchor.push(p[0]);
@@ -65,7 +66,7 @@ mod tests {
 
     #[test]
     fn ribbon_faces_its_face_and_tapers() {
-        let c = CardDesc { pts: vec![[0.0, 1.0, 0.0], [0.0, 0.5, 0.0], [0.0, 0.0, 0.0]], w: [0.2, 0.0], face: [0.0, 0.0, 1.0], mat: None, shade: 0.5, tint: None };
+        let c = CardDesc { pts: vec![[0.0, 1.0, 0.0], [0.0, 0.5, 0.0], [0.0, 0.0, 0.0]], w: [0.2, 0.0], face: [0.0, 0.0, 1.0], mat: None, shade: 0.5, tint: None, nrm: None };
         let mut m = Mesh::default();
         let mut a = Vec::new();
         ribbon(&mut m, &mut a, &c, "t").unwrap();

@@ -503,7 +503,7 @@ pub fn check_clip(b: &Built, ci: usize) -> MotionReport {
     let names = |i: usize| b.parts[i].path.clone();
     let rest_w: Vec<Option<World>> = (0..n).map(|i| world_of(b, i, &geos[i], &rest)).collect();
     let rest_boxes: Vec<Option<(Vec3, Vec3)>> = rest_w.iter().map(|w| w.as_ref().map(|w| w.bbox)).collect();
-    let ground = b.bounds().map(|x| x.0.y.min(0.0)).unwrap_or(0.0);
+    let ground = b.solid_bounds().map(|x| x.0.y.min(0.0)).unwrap_or(0.0);
 
     // 1. left behind: a still part that, at rest, is held up only by moving parts
     let rest_floating = floating(&rest_boxes, ground);

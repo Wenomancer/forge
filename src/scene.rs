@@ -155,6 +155,9 @@ pub struct CardDesc {
     /// colour multiplier of this card (linear), on top of its material's colour
     #[serde(default)]
     pub tint: Option<[f32; 3]>,
+    /// shading normal (fur shades like the skin under it); default: the card's own facing
+    #[serde(default)]
+    pub nrm: Option<[f32; 3]>,
 }
 
 #[derive(Deserialize, Debug, Clone)]
@@ -273,6 +276,9 @@ pub enum Geo {
         /// Cards (hair, fur tufts) carried by the sculpt: skinned like the surface under their roots
         #[serde(default)]
         cards: Vec<CardDesc>,
+        /// Short fur cards grown over the surface
+        #[serde(default)]
+        fur: Option<FurDesc>,
     },
 }
 
@@ -327,6 +333,32 @@ pub struct SdfDesc {
     pub bone: Option<String>,
     #[serde(default)]
     pub noise: Option<NoiseDesc>,
+}
+
+/// Fur grown over a sculpt's surface (see fur.rs)
+#[derive(Deserialize, Debug, Clone)]
+pub struct FurDesc {
+    /// the cards' material (textured, e.g. mat{ tex = { kind = "hair" } })
+    pub mat: f32,
+    /// number of cards (a draft grows a sixth)
+    pub count: f32,
+    /// card length range (m)
+    pub len: [f32; 2],
+    /// width at the root and at the tip (m)
+    pub w: [f32; 2],
+    /// the direction the fur is combed towards (laid into the surface)
+    pub comb: [f32; 3],
+    /// 0 lies on the surface, 1 stands straight out
+    pub lift: f32,
+    /// random turn of each card about its length (radians) away from standing across the surface
+    pub twist: f32,
+    /// surface materials that grow fur (empty: all)
+    #[serde(default)]
+    pub on: Vec<f32>,
+    #[serde(default)]
+    pub seed: f32,
+    /// root colour relative to the tip
+    pub shade: f32,
 }
 
 #[derive(Deserialize, Debug, Clone, Copy)]

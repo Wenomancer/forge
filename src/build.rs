@@ -280,8 +280,8 @@ impl Ctx {
                 one(prims::tube(&p, radii, count(*seg, 3, "seg")?, *caps, count(*smooth, 0, "smooth")?))
             }
             Geo::Plane { size, div } => one(prims::plane(size[0], size[1], count(*div, 1, "div")?)),
-            Geo::Sculpt { voxel, parts, refine, tris, noise, ao, cards, .. } => {
-                let mut subs = self.sculpt_surface(parts, *voxel, *refine, *tris, noise.as_ref(), ao.as_ref(), mat, path)?;
+            Geo::Sculpt { voxel, parts, refine, tris, noise, ao, cards, fur, .. } => {
+                let mut subs = self.sculpt_surface(parts, *voxel, *refine, *tris, noise.as_ref(), ao.as_ref(), fur.as_ref(), mat, path)?;
                 subs.extend(self.card_subs(cards, mat, path)?);
                 subs
             }
@@ -317,6 +317,29 @@ impl Ctx {
             .collect())
     }
 
+    /// Fur cards over a sculpt's surface (before it is split by material)
+    fn fur_subs(&mut self, fur: Option<&crate::scene::FurDesc>, mesh: &Mesh, vmat: &[Option<usize>], mat: usize, path: &str) -> Result<Vec<Sub>> {
+        let Some(f) = fur else { return Ok(Vec::new()) };
+        let fm = self.check_mat(f.mat as usize, &format!("{path} fur"))?;
+        if self.mats[fm].tex.is_none() {
+            self.notes.push(format!("{path}: fur.mat has no texture: the cards show as solid ribbons (give it tex = {{ kind = \"hair\" }})"));
+        }
+        let mut on = Vec::new();
+        for m in &f.on {
+            on.push(self.check_mat(*m as usize, &format!("{path} fur.on"))?);
+        }
+        if !(f.count >= 1.0) {
+            anyhow::bail!("{path}: fur.count must be at least 1");
+        }
+        let count = match draft() {
+            Some(_) => (f.count / 6.0).ceil() as usize,
+            None => f.count.round() as usize,
+        };
+        let cols: Vec<Vec3> = self.mats.iter().map(|m| m.color).collect();
+        let cards = crate::fur::grow(mesh, vmat, mat, &|m| cols[m], &on, f, fm, cols[fm], count, path)?;
+        self.card_subs(&cards, mat, path)
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn sculpt_surface(
         &mut self,
@@ -326,6 +349,7 @@ impl Ctx {
         tris: f32,
         noise: Option<&crate::scene::NoiseDesc>,
         ao: Option<&crate::scene::AoDesc>,
+        fur: Option<&crate::scene::FurDesc>,
         mat: usize,
         path: &str,
     ) -> Result<Vec<Sub>> {
@@ -349,7 +373,10 @@ impl Ctx {
                 }
                 let ao = ao.copied().filter(|a| a.strength > 0.0 && a.reach > 0.0 && draft().is_none());
                 if !field.has_soft_paint() && ao.is_none() {
-                    return Ok(sdf::split_by_material(&mesh, &vmat, mat).into_iter().map(|(mesh, mat)| Sub::new(mesh, mat)).collect());
+                    let fur_subs = self.fur_subs(fur, &mesh, &vmat, mat, path)?;
+                    let mut subs: Vec<Sub> = sdf::split_by_material(&mesh, &vmat, mat).into_iter().map(|(mesh, mat)| Sub::new(mesh, mat)).collect();
+                    subs.extend(fur_subs);
+                    return Ok(subs);
                 }
                 // soft paint and baked occlusion: colour goes into vertex colours on white copies of
                 // the materials (roughness/metal stay per triangle); hard paints keep their own plain material
@@ -371,6 +398,7 @@ impl Ctx {
                         *c *= 1.0 - a.strength * (1.0 - o);
                     }
                 }
+                let fur_subs = self.fur_subs(fur, &mesh, &vmat, mat, path)?;
                 let hard: Vec<bool> = mesh
                     .idx
                     .par_chunks(3)
@@ -386,6 +414,7 @@ impl Ctx {
                         subs.push(Sub::new(m, vc));
                     }
                 }
+                subs.extend(fur_subs);
                 subs
             }
         })
@@ -807,11 +836,23 @@ impl Built {
     }
 
     pub fn bounds_with(&self, worlds: &[Mat4]) -> Option<(Vec3, Vec3)> {
+        self.bounds_of(worlds, true)
+    }
+
+    /// Bounds of the closed surfaces only (no cards): where the body stands on the ground
+    pub fn solid_bounds(&self) -> Option<(Vec3, Vec3)> {
+        self.bounds_of(&self.rest(), false)
+    }
+
+    fn bounds_of(&self, worlds: &[Mat4], cards: bool) -> Option<(Vec3, Vec3)> {
         let mut lo = Vec3::splat(f32::MAX);
         let mut hi = Vec3::splat(f32::MIN);
         let mut any = false;
         for (pi, p) in self.parts.iter().enumerate() {
             for s in &p.subs {
+                if s.card && !cards {
+                    continue;
+                }
                 if p.skin.is_some() {
                     let m = self.sub_world(pi, s, worlds);
                     for &i in &m.idx {

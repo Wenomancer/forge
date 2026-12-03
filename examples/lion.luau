@@ -22,6 +22,7 @@ local P = params{
 	fur_red = { 0.5, 0, 1, "coat hue: 0 pale grey-tan, 1 red-gold" },
 	mane_dark = { 0.5, 0, 1, "mane colour: 0 golden, 1 black" },
 	belly_light = { 0.6, 0, 1, "lighter belly, chest and inner legs: 0 none" },
+	fur_n = { 1, 0, 2, "short coat fur, x 10,000 cards (0: none; lower for distant/LOD copies)" },
 	sat = { 0.5, 0.3, 1.2, "colour saturation of coat and mane: 0.3 greyish, 1 vivid" },
 }
 -- colour helpers: every adjustment but sat is the identity at its default (sat 0.5 = the real lions' median coat chroma, learnt from photos)
@@ -61,6 +62,9 @@ local HAIR = { kind = "hair", strands = 110, width = 0.018, wave = 0.012, short 
 local function lift(c, k) return clamp1({ c[1] * k, c[2] * k, c[3] * k }) end
 local HAIR_G, HAIR_M, HAIR_D = lift(mane_c("#c48b42"), 1.15), lift(mane_c("#74401b"), 1.2), lift(mane_c("#3f2313"), 1.25)
 local hair     = mat{ name = "hair", color = HAIR_G, rough = 0.8, tex = HAIR }
+-- the coat's short fur: cards grown over the body that take the colour under their roots
+local FUR_TEX = { kind = "hair", strands = 36, width = 0.035, wave = 0.004, short = 0.6, clump = 0.25, vary = 0.35, seed = 9 }
+local furcard  = mat{ name = "furcard", color = "#c0c0c0", rough = 0.85, tex = FUR_TEX }
 -- one hair material; each card's colour runs from golden (x = 0) through mid brown to dark (x = 1) as a tint
 local function hair_tint(x)
 	x = math.max(0, math.min(1, x))
@@ -349,6 +353,8 @@ return group{ name = "lion", scale = { P.width, P.height, P.length },
 	rig,
 	sculpt{ name = "body", voxel = 0.008, tris = 36000, mat = fur, skin = "hips", bone = "spine",
 		ao = { strength = 0.65, reach = 0.1 }, cards = mane_cards(),
+		fur = P.fur_n > 0 and { mat = furcard, count = math.max(1, math.floor(10000 * P.fur_n)), len = { 0.03, 0.06 }, w = { 0.012, 0.005 }, comb = { 0, -0.4, -1 },
+			lift = 0.3, twist = 0.3, on = { fur, fur_dark, belly, cream }, seed = 4, shade = 0.75 } or nil,
 		-- torso: deep narrow rib cage, a deep brisket between the forelegs, narrow waist with a loose belly
 		-- fold in front of the hind legs, a slightly higher croup sloping to the tail
 		deep({
