@@ -3,7 +3,8 @@
 Input of the model, per image (the animal cut out on flat grey, the same way fit.py treats a photo):
   DINOv2-small features (frozen; CLS + mean patch), a soft silhouette at a fixed height, a coarse Lab colour
   grid and the box aspect. Features are cached in <out>/feats.npz.
-Output: every knob (normalised to 0..1 over its range), the clip phase (as sin, cos) and the camera pitch.
+Output: every knob (normalised to 0..1 over its range), the clip phase (as sin, cos), the camera pitch and the
+camera yaw away from the side view (data from gen_data.py --vary carries per-image cameras; older data is all side).
 Reports the held-out error per knob (% of its range, and R2 against predicting the mean), predicts each --photo,
 and draws a sheet: input | the family rendered with the predicted knobs, for a few held-out renders and the photos.
 
@@ -25,6 +26,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))  # run with -I: our own
 from fit import Features, bbox, canon_mask, colour_grid, cutout  # noqa: E402
 
 PITCH_MAX = 25.0
+YAW_MAX = 30.0  # yaw output: (yaw + 90) / YAW_MAX
 
 
 def describe(rgb, mask):
@@ -68,11 +70,12 @@ class Head(torch.nn.Module):
 
 
 def decode(y, names, lo, hi):
-    """One output row -> (params, phase, pitch)."""
+    """One output row -> (params, phase, pitch, yaw)."""
     k = len(names)
     p = {n: round(float(l + min(1, max(0, v)) * (h - l)), 5) for n, v, l, h in zip(names, y[:k], lo, hi)}
     phase = (math.atan2(y[k], y[k + 1]) / (2 * math.pi)) % 1.0
-    return p, phase, float(np.clip(y[k + 2], 0, 1) * PITCH_MAX)
+    yaw = -90.0 + float(np.clip(y[k + 3], -1, 1)) * YAW_MAX if len(y) > k + 3 else -90.0
+    return p, phase, float(np.clip(y[k + 2], 0, 1) * PITCH_MAX), yaw
 
 
 def main():
@@ -97,9 +100,10 @@ def main():
     names = sorted(decl)
     lo = np.array([decl[n]["min"] for n in names])
     hi = np.array([decl[n]["max"] for n in names])
-    cams = {c.split("=")[0]: float(c.split("=")[1].split(":")[1]) for c in a.cams.split(",")}
+    cams = {c.split("=")[0]: [float(c.split("=")[1].split(":")[0]), float(c.split("=")[1].split(":")[1])] for c in a.cams.split(",")}
     labels = [json.loads(l) for l in (data / "labels.jsonl").read_text().splitlines() if l.strip()]
-    rows = [(j, c) for j in labels for c in cams if (data / f"{j['id']}.{c}.png").exists()]
+    rows = [(j, c) for j in labels for c in j.get("cams", cams) if (data / f"{j['id']}.{c}.png").exists()]
+    cam_of = lambda j, c: j.get("cams", cams)[c]  # noqa: E731  [yaw, pitch]
     keys = [f"{j['id']}.{c}" for j, c in rows]
 
     # ---- features (cached)
@@ -115,7 +119,8 @@ def main():
         X = np.concatenate(X)
         np.savez(cache, X=X, keys=np.array(keys))
     Y = np.array([[(j["params"][n] - l) / (h - l) for n, l, h in zip(names, lo, hi)]
-                  + [math.sin(2 * math.pi * j["phase"]), math.cos(2 * math.pi * j["phase"]), cams[c] / PITCH_MAX]
+                  + [math.sin(2 * math.pi * j["phase"]), math.cos(2 * math.pi * j["phase"]), cam_of(j, c)[1] / PITCH_MAX,
+                     (cam_of(j, c)[0] + 90) / YAW_MAX]
                   for j, c in rows], np.float32)
 
     # ---- split by lion, not by image (the three views of one lion stay together)
@@ -169,6 +174,7 @@ def main():
     ph_err = np.abs(((np.arctan2(pv[:, k], pv[:, k + 1]) - np.arctan2(yvn[:, k], yvn[:, k + 1])) / (2 * math.pi) + 0.5) % 1 - 0.5)
     report["phase"] = {"mae_cycles": round(float(ph_err.mean()), 3)}
     report["pitch"] = {"mae_deg": round(float(np.abs(np.clip(pv[:, k + 2], 0, 1) - yvn[:, k + 2]).mean() * PITCH_MAX), 1)}
+    report["yaw"] = {"mae_deg": round(float(np.abs(np.clip(pv[:, k + 3], -1, 1) - yvn[:, k + 3]).mean() * YAW_MAX), 1)}
     torch.save({"state": net.state_dict(), "mu": mu, "sd": sd, "names": names, "lo": lo, "hi": hi,
                 "d_in": X.shape[1], "d_out": Y.shape[1]}, out / "head.pt")
 
@@ -178,8 +184,8 @@ def main():
         rgb, mask = load_photo(spec)
         x = torch.tensor(np.clip((featurise(feats, [(rgb, mask)]) - mu) / sd, -6, 6).astype(np.float32))
         with torch.no_grad():
-            p, ph, pitch = decode(net(x).numpy()[0], names, lo, hi)
-        preds[Path(spec.split(":")[0]).stem] = {"params": p, "phase": round(ph, 4), "pitch": round(pitch, 1)}
+            p, ph, pitch, yaw = decode(net(x).numpy()[0], names, lo, hi)
+        preds[Path(spec.split(":")[0]).stem] = {"params": p, "phase": round(ph, 4), "pitch": round(pitch, 1), "yaw": round(yaw, 1)}
     (out / "photo_preds.json").write_text(json.dumps(preds, indent=1))
     result = {"images": len(rows), "train": int((~va).sum()), "val": int(va.sum()), "val_mse": round(best, 5),
               "per_knob": report, "photos": preds, "seconds": round(time.time() - t0)}
@@ -197,15 +203,16 @@ def main():
     for spec in a.photo:
         rgb, mask = load_photo(spec)
         pr = preds[Path(spec.split(":")[0]).stem]
-        show.append((f"foto {Path(spec.split(':')[0]).stem}", cutout(rgb, mask, size=300, margin=0.04), (pr["params"], pr["phase"], pr["pitch"])))
+        show.append((f"foto {Path(spec.split(':')[0]).stem}", cutout(rgb, mask, size=300, margin=0.04),
+                     (pr["params"], pr["phase"], pr["pitch"], pr["yaw"])))
     font = ImageFont.truetype("/System/Library/Fonts/Supplemental/Arial.ttf", 18)
     sheet = Image.new("RGB", (2 * 300 + 30, len(show) * 330 + 10), (28, 28, 30))
     d = ImageDraw.Draw(sheet)
-    for i, (title, im, (p, ph, pitch)) in enumerate(show):
+    for i, (title, im, (p, ph, pitch, yaw)) in enumerate(show):
         y = 10 + i * 330
-        d.text((10, y), f"{title}: girdi  |  modelin tahmin ettigi ayarlarla forge (egim {pitch:.0f})", fill=(235, 235, 235), font=font)
+        d.text((10, y), f"{title}: girdi  |  tahminle forge (egim {pitch:.0f}, aci {yaw + 90:+.0f})", fill=(235, 235, 235), font=font)
         sheet.paste(im, (0, y + 24))
-        sheet.paste(render(a.scene, p, -90, pitch, "walk", ph).resize((300, 300)), (330, y + 24))
+        sheet.paste(render(a.scene, p, yaw, pitch, "walk", ph).resize((300, 300)), (330, y + 24))
     sheet.save(out / "sheet.png")
     print(json.dumps({"sheet": str(out / "sheet.png"), "seconds": round(time.time() - t0)}))
 

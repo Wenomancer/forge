@@ -197,7 +197,7 @@ def main():
     ap.add_argument("--out", required=True)
     ap.add_argument("--fix", action="append", default=[], help="name=value: keep a knob fixed (e.g. width, unseen from the side)")
     ap.add_argument("--clip", default=None, help="pose with this clip; its phase becomes one more knob")
-    ap.add_argument("--yaw", type=float, default=-90)
+    ap.add_argument("--yaw", type=float, default=None, help="camera yaw (default: the --init guess, else -90 = side)")
     ap.add_argument("--pitch", type=float, default=None, help="camera pitch (default: the --init guess, else 10)")
     ap.add_argument("--init", default=None, help="start from a JSON {params, phase, pitch}, e.g. train.py's guess for the photo")
     ap.add_argument("--sigma", type=float, default=0.25, help="first search step, as a fraction of each range")
@@ -218,6 +218,8 @@ def main():
     init = json.loads(Path(a.init).read_text()) if a.init else None
     if a.pitch is None:
         a.pitch = init.get("pitch", 10) if init else 10
+    if a.yaw is None:
+        a.yaw = init.get("yaw", -90) if init else -90
     start = {k: decl[k]["default"] for k in decl}
     start.update(init["params"] if init else {})
     x0 = [(start[k] - decl[k]["min"]) / (decl[k]["max"] - decl[k]["min"]) for k in names]
@@ -281,7 +283,7 @@ def main():
     (out / "best.json").write_text(json.dumps(best["params"], indent=1))
     (out / "result.json").write_text(json.dumps({"best": best, "baseline": history[0], "history": history[1:],
                                                  "fitted": names, "fixed": fixed, "start": "init" if init else "default",
-                                                 "start_params": decode(np.array(x0))[0], "pitch": a.pitch, "seconds": round(time.time() - t0)}, indent=1))
+                                                 "start_params": decode(np.array(x0))[0], "pitch": a.pitch, "yaw": a.yaw, "seconds": round(time.time() - t0)}, indent=1))
     shutil.rmtree(work, ignore_errors=True)
     print(json.dumps({"done": True, "baseline": history[0], "best": {k: best[k] for k in ("loss", "iou", "feat", "col", "phase")},
                       "seconds": round(time.time() - t0)}))

@@ -34,6 +34,21 @@ struct Uniforms {
     p1: [f32; 4],
     p2: [f32; 4],
     bg: [f32; 4],
+    /// xyz key light colour, w environment strength
+    p3: [f32; 4],
+}
+
+/// A lighting setup other than the studio default (training data: varied light narrows the gap to photos).
+#[derive(Clone, Copy, Debug)]
+pub struct Light {
+    /// towards the key light (world)
+    pub dir: Vec3,
+    /// key intensity (studio: 2.8)
+    pub power: f32,
+    /// key colour (studio: 1.0, 0.96, 0.90)
+    pub color: Vec3,
+    /// fill, rim and environment strength (studio: 1)
+    pub env: f32,
 }
 
 const COLOR_FMT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
@@ -87,6 +102,8 @@ pub struct Opts {
     pub exposure: f32,
     /// Transparent background; the ground only keeps the shadow at this opacity (0 = no shadow).
     pub transparent: Option<f32>,
+    /// None: the studio light
+    pub light: Option<Light>,
 }
 
 fn look_at(eye: Vec3, target: Vec3, up: Vec3) -> Mat4 {
@@ -439,9 +456,11 @@ impl Renderer {
         let c = (sc.bmin + sc.bmax) * 0.5;
         let r = ((sc.bmax - sc.bmin).length() * 0.5).max(0.05);
         // light
-        let key = KEY_LIGHT.normalize();
+        let lt = o.light.unwrap_or(Light { dir: KEY_LIGHT, power: 2.8, color: Vec3::new(1.0, 0.96, 0.90), env: 1.0 });
+        let key = lt.dir.normalize_or(KEY_LIGHT.normalize());
         // sprites: shadows come from a steeper light, so the ground shadow stays short and fits in the cell
-        let sun = if o.transparent.is_some() { SPRITE_SHADOW_LIGHT.normalize() } else { key };
+        // (a chosen light casts its own shadows)
+        let sun = if o.transparent.is_some() && o.light.is_none() { SPRITE_SHADOW_LIGHT.normalize() } else { key };
         let lr = r * 2.2;
         let lc = Vec3::new(c.x, (c.y + sc.ground_y) * 0.5, c.z);
         let lview = look_at(lc + sun * lr * 2.5, lc, if sun.y.abs() > 0.99 { Vec3::Z } else { Vec3::Y });
@@ -462,12 +481,13 @@ impl Renderer {
             light_vp: light_vp.to_cols_array_2d(),
             cam_pos: [cam.eye.x, cam.eye.y, cam.eye.z, if cam.ortho.is_some() { 1.0 } else { 0.0 }],
             cam_fwd: [fwd.x, fwd.y, fwd.z, 0.0],
-            key_dir: [key.x, key.y, key.z, 2.8],
+            key_dir: [key.x, key.y, key.z, lt.power],
             p0: [o.mode as f32, if o.wire { 1.0 } else { 0.0 }, sc.grid_minor, sc.grid_minor * 10.0],
             p1: [o.exposure, sc.ground_y, 2.0 * lr / shadow_size as f32, r * 4.0],
             p2: [c.x, sc.ground_y, c.z, if o.grid { 1.0 } else { 0.0 }],
             // the ground blends into the background after tonemapping, i.e. in linear output space
             bg: [bg[0], bg[1], bg[2], match o.transparent { Some(sh) => -sh.clamp(0.0, 1.0), None => 1.0 }],
+            p3: [lt.color.x, lt.color.y, lt.color.z, lt.env],
         };
         let ubo = dev.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("uniforms"),

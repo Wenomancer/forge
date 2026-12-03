@@ -270,68 +270,68 @@ local function strand(root, d, out_dir, len, droop, flick)
 end
 local function mane_cards()
 	local cs = {}
-	-- ruff: rings round the face in the face's own frame; phi = 0 on top, pi / 2 at the side, pi under the jaw
-	for row = 0, 3 do
-		local z = 1.04 + P.ruff - row * 0.055
-		local per = 16
-		for k = 0, per - 1 do
-			local phi = (k + 0.5 + row * 0.5 + (rnd() - 0.5) * 0.4) / per * math.pi
+	-- No rings anywhere: roots are scattered (one per cell of a jittered grid, jittered over the whole cell) and
+	-- lengths vary +-35 %, so the tips never line up into tiers. Hair falls back and down under its own weight
+	-- instead of standing out, and the face ruff runs on into the mane in the same colours.
+	-- ruff round the face, in the face's own frame; phi = 0 on top, pi / 2 at the side, pi under the jaw
+	local NZ, NP = 5, 18
+	for iz = 0, NZ - 1 do
+		for k = 0, NP - 1 do
+			local f = (iz + rnd()) / NZ                      -- 0 at the face's edge, 1 where the mane takes over
+			local phi = (k + rnd()) / NP * math.pi
+			local z = 1.05 + P.ruff - 0.24 * f
 			local radial = { math.sin(phi), math.cos(phi), 0 }
 			local ry = phi < math.pi / 2 and 0.14 or 0.16
-			local root = head_pt({ (0.14 + 0.015 * row) * radial[1], 1.19 + ry * radial[2], z })
+			local root = head_pt({ (0.14 + 0.06 * f) * radial[1], 1.19 + (ry + 0.05 * f) * radial[2], z })
 			local rw = head_dir(radial)
-			local back = head_dir({ 0, 0, -1 })
 			local below = math.max(0, -radial[2])
-			local d = add(add(mul(back, 0.7), mul(rw, 0.6)), { 0, -0.15 - 0.3 * below, 0 })
-			local len = (0.17 + 0.05 * rnd() + 0.08 * below + 0.04 * row) * P.mane_len * math.sqrt(P.mane)
-			local x = 0.12 * row + 0.45 * below + 0.1 * rnd()
-			table.insert(cs, card{ pts = strand(root, d, rw, len, 0.3, 0.3), w = { 0.09 * math.sqrt(P.mane), 0.055 },
+			local d = add(add(mul(head_dir({ 0, 0, -1 }), 0.8), mul(rw, 0.45 - 0.15 * f)), { 0, -0.25 - 0.35 * below, 0 })
+			local len = (0.16 + 0.1 * f + 0.08 * below) * (0.65 + 0.7 * rnd()) * P.mane_len * math.sqrt(P.mane)
+			local x = 0.25 * f + 0.45 * below + 0.15 * (rnd() - 0.5)
+			table.insert(cs, card{ pts = strand(root, d, rw, len, 0.4, 0.12), w = { 0.09 * math.sqrt(P.mane), 0.05 },
 				face = rw, mat = hair, tint = hair_tint(x), shade = 0.55, mirror = "x" })
 		end
 	end
-	-- crown: short rows over the top of the skull between the ears, lying back into the mane
-	for row = 0, 2 do
-		local z = 0.97 + P.ruff - row * 0.07
-		for k = 0, 3 do
-			local x = (k + 0.5 + 0.3 * (rnd() - 0.5)) / 4 * 0.2 - 0.1 + (row % 2) * 0.02
-			local root = head_pt({ x, 1.31 - 0.01 * row, z })
-			local up = head_dir({ 0, 1, 0 })
-			local d = add(head_dir({ x * 1.5, 0.35, -1 }), { 0, -0.1, 0 })
-			table.insert(cs, card{ pts = strand(root, d, up, (0.13 + 0.04 * row + 0.03 * rnd()) * P.mane_len, 0.25, 0.25),
-				w = { 0.08, 0.05 }, face = up, mat = hair, tint = hair_tint(0.1 + 0.15 * row + 0.1 * rnd()), shade = 0.5 })
-		end
+	-- crown: over the top of the skull between the ears, lying back into the mane
+	for k = 0, 27 do
+		local x = (rnd() - 0.5) * 0.24
+		local z = 0.98 + P.ruff - 0.26 * rnd()
+		local root = head_pt({ x, 1.31, z })
+		local up = head_dir({ 0, 1, 0 })
+		local d = add(head_dir({ x * 1.5, 0.3, -1 }), { 0, -0.15, 0 })
+		table.insert(cs, card{ pts = strand(root, d, up, (0.15 + 0.09 * rnd()) * P.mane_len, 0.3, 0.1),
+			w = { 0.08, 0.05 }, face = up, mat = hair, tint = hair_tint(0.1 + 0.25 * rnd()), shade = 0.5 })
 	end
-	-- the mane proper
+	-- the mane proper: around an axis from behind the cheeks to behind the withers
 	local A0, A1 = { 0, 1.12 - P.head_low, 0.74 }, { 0, 1.0, 0.28 }
 	local t = norm(add(A1, mul(A0, -1)))
 	local up = norm(add({ 0, 1, 0 }, mul(t, -t[2])))
-	local rings = 16
-	for layer = 0, 2 do
-		for ri = 0, rings - 1 do
-			local u = (ri + 0.33 * layer + (rnd() - 0.5) * 0.4) / rings
-			local c = lerp(A0, A1, u)
-			local per = 15
-			for k = 0, per - 1 do
-				local phi = (k + 0.25 + ((ri + layer) % 2) * 0.5 + (rnd() - 0.5) * 0.35) / per * math.pi
+	local NU, NPHI, ND = 20, 15, 3
+	for iu = 0, NU - 1 do
+		for k = 0, NPHI - 1 do
+			for il = 0, ND - 1 do
+				local u = (iu + rnd()) / NU
+				local phi = (k + rnd()) / NPHI * math.pi
+				local s = (il + rnd()) / ND                   -- 0 deep inside, 1 on the outside
 				local cp, sp = math.cos(phi), math.sin(phi)
 				local radial = add(mul(up, cp), { sp, 0, 0 })
 				local below = math.max(0, -cp)
 				-- a low crown (no beehive), a deep ruff under the throat and over the chest
 				local R = (0.21 + 0.05 * math.sin(math.pi * u) + 0.1 * below - 0.025 * math.max(0, cp)) * P.mane
-				local root = add(c, mul(radial, R * (0.78 + 0.1 * layer)))
-				-- inner layers lie closer, the outer one stands out: the mane's volume
-				local d = add(add(t, mul(radial, 0.45 + 0.25 * layer)), { (rnd() - 0.5) * 0.25, -0.2 - 0.45 * below, 0 })
-				local len = (0.27 + 0.1 * math.sin(math.pi * u)) * (1 + 0.5 * below) * (0.8 + 0.4 * rnd()) * P.mane_len
-				len = len * (0.7 + 0.15 * layer)
-				if u > 0.85 then len = len * 0.7 end
+				local root = add(lerp(A0, A1, u), mul(radial, R * (0.78 + 0.2 * s)))
+				-- hair on top lies back along the neck, hair on the sides falls, hair underneath hangs
+				local fall = 0.12 + 0.3 * (1 - math.max(cp, 0)) + 0.35 * below
+				local d = add(add(t, mul(radial, 0.35 + 0.3 * s)), { (rnd() - 0.5) * 0.3, -fall, 0 })
+				local len = (0.27 + 0.1 * math.sin(math.pi * u)) * (1 + 0.5 * below) * (0.65 + 0.7 * rnd()) * P.mane_len
+				len = len * (0.75 + 0.3 * s) * (u > 0.8 and 1 - 1.5 * (u - 0.8) or 1)
 				-- under the throat the hair stops above the elbows, so the forelegs swing clear of it
 				if below > 0.2 then len = math.min(len, (root[2] - 0.6) / 0.8) end
 				-- golden round the face, mid brown over the neck and shoulders, darkest underneath and deep inside
-				local x = u * 0.6 + below * 0.5 + (rnd() - 0.5) * 0.15 + (2 - layer) * 0.12
+				local x = u * 0.5 + below * 0.45 + (1 - s) * 0.2 + (rnd() - 0.5) * 0.2
 				local face = norm(add(radial, { (rnd() - 0.5) * 0.4, (rnd() - 0.5) * 0.3, (rnd() - 0.5) * 0.3 }))
-				table.insert(cs, card{ pts = strand(root, d, radial, len, 0.3, 0.3),
+				table.insert(cs, card{ pts = strand(root, d, radial, len, 0.3, 0.12),
 					w = { (0.11 + 0.04 * rnd()) * math.sqrt(P.mane), 0.06 + 0.02 * rnd() }, face = face, mat = hair, tint = hair_tint(x),
-					shade = 0.4 + 0.08 * layer, mirror = "x" })
+					shade = 0.4 + 0.15 * s, mirror = "x" })
 			end
 		end
 	end
@@ -393,7 +393,7 @@ return group{ name = "lion", scale = { P.width, P.height, P.length },
 		-- mane volume under the locks
 		S.ellipsoid{ bone = "neck", at = { 0, 1.03 - 0.6 * P.head_low, 0.57 }, r = { 0.25, 0.25, 0.3 }, blend = 0.1, mat = mane_d,
 			noise = { amp = 0.02, size = 0.06, kind = "strands", seed = 2 } },
-		S.ellipsoid{ bone = "head", at = { 0, 1.22 - P.head_low, 0.69 }, r = { 0.18, 0.1, 0.13 }, blend = 0.08, mat = mane_d,
+		S.ellipsoid{ bone = "head", at = { 0, 1.2 - P.head_low, 0.69 }, r = { 0.15, 0.08, 0.11 }, blend = 0.08, mat = mane_d,
 			noise = { amp = 0.02, size = 0.05, kind = "strands", seed = 3 } },                                   -- crown
 		S.ellipsoid{ bone = "head", at = { 0.14, 1.09 - P.head_low, 0.75 }, r = { 0.09, 0.15, 0.1 }, blend = 0.06, mat = mane_d, mirror = "x" }, -- under the cheek ruff
 		S.ellipsoid{ bone = "chest", at = { 0, 0.9, 0.52 }, r = { 0.2, 0.25, 0.17 }, blend = 0.1, mat = mane_d,

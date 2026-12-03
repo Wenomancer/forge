@@ -375,6 +375,50 @@ struct Job {
     /// With --clip: where in the clip to pose, 0..1 of its length
     #[serde(default)]
     phase: f32,
+    /// Cameras for this job only ("name=yaw:pitch,..."), instead of --cams
+    #[serde(default)]
+    cams: Option<String>,
+    /// A light other than the studio's
+    #[serde(default)]
+    light: Option<JobLight>,
+}
+
+#[derive(serde::Deserialize)]
+struct JobLight {
+    /// towards the key light
+    dir: [f32; 3],
+    #[serde(default = "d_power")]
+    power: f32,
+    #[serde(default = "d_key_color")]
+    color: [f32; 3],
+    /// fill, rim and environment strength
+    #[serde(default = "d_env")]
+    env: f32,
+}
+fn d_power() -> f32 {
+    2.8
+}
+fn d_key_color() -> [f32; 3] {
+    [1.0, 0.96, 0.90]
+}
+fn d_env() -> f32 {
+    1.0
+}
+
+fn parse_cams(cams: &str) -> Result<Vec<(String, f32, f32)>> {
+    let mut cam_list = Vec::new();
+    for c in cams.split(',').map(str::trim).filter(|c| !c.is_empty()) {
+        let (name, yp) = c.split_once('=').ok_or_else(|| anyhow!("camera '{c}' must look like name=yaw:pitch"))?;
+        let (y, p) = yp.split_once(':').ok_or_else(|| anyhow!("camera '{c}' must look like name=yaw:pitch"))?;
+        if name.is_empty() || name.contains(['/', '\\', '.']) {
+            bail!("camera '{c}': the name must be a plain file-name part");
+        }
+        cam_list.push((name.to_string(), y.parse::<f32>()?, p.parse::<f32>()?));
+    }
+    if cam_list.is_empty() {
+        bail!("no cameras given");
+    }
+    Ok(cam_list)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -398,21 +442,13 @@ fn batch(scene: &Path, jobs: &Path, cams: &str, size: u32, mode: &str, par: usiz
         }
         list.push(j);
     }
-    let mut cam_list = Vec::new();
-    for c in cams.split(',').map(str::trim).filter(|c| !c.is_empty()) {
-        let (name, yp) = c.split_once('=').ok_or_else(|| anyhow!("camera '{c}' must look like name=yaw:pitch"))?;
-        let (y, p) = yp.split_once(':').ok_or_else(|| anyhow!("camera '{c}' must look like name=yaw:pitch"))?;
-        cam_list.push((name.to_string(), y.parse::<f32>()?, p.parse::<f32>()?));
-    }
-    if cam_list.is_empty() {
-        bail!("no cameras given");
-    }
+    let cam_list = parse_cams(cams)?;
     let src = std::fs::read_to_string(scene).with_context(|| format!("read {}", scene.display()))?;
     let chunk = scene.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "scene".into());
     let name = stem(scene);
     let dir = out_dir(scene, out)?;
     let rd = render::Renderer::new()?;
-    let opts = render::Opts { mode: mode_id(mode)?, wire: false, grid: false, exposure: 1.0, transparent: Some(0.0) };
+    let opts = render::Opts { mode: mode_id(mode)?, wire: false, grid: false, exposure: 1.0, transparent: Some(0.0), light: None };
     let t_all = Instant::now();
     let stdout = std::io::stdout();
     for chunk_jobs in list.chunks(par.max(1)) {
@@ -440,7 +476,17 @@ fn batch(scene: &Path, jobs: &Path, cams: &str, size: u32, mode: &str, par: usiz
                     }
                     None => rd.upload(&b),
                 };
-                for (cn, yaw, pitch) in &cam_list {
+                let own = j.cams.as_deref().map(parse_cams).transpose()?;
+                let opts = render::Opts {
+                    light: j.light.as_ref().map(|l| render::Light {
+                        dir: glam::Vec3::from_array(l.dir),
+                        power: l.power.max(0.0),
+                        color: glam::Vec3::from_array(l.color).max(glam::Vec3::ZERO),
+                        env: l.env.max(0.0),
+                    }),
+                    ..opts
+                };
+                for (cn, yaw, pitch) in own.as_ref().unwrap_or(&cam_list) {
                     let cam = render::orbit_cam(sc.bmin, sc.bmax, *yaw, *pitch, 1.0, 1.0);
                     let img = rd.render(&sc, &cam, size, size, &opts)?;
                     img.save(dir.join(format!("{}.{}.png", j.id, cn)))?;
@@ -509,7 +555,7 @@ fn run() -> Result<()> {
             let t = Instant::now();
             let rd = render::Renderer::new()?;
             let sc = rd.upload(&l.built);
-            let opts = render::Opts { mode: mode_id(&mode)?, wire, grid: !nogrid, exposure: 1.0, transparent: None };
+            let opts = render::Opts { mode: mode_id(&mode)?, wire, grid: !nogrid, exposure: 1.0, transparent: None, light: None };
             let mut tiles = Vec::new();
             for v in views.split(',').map(str::trim).filter(|s| !s.is_empty()) {
                 let nv = render::named_view(v, sc.bmin, sc.bmax, 1.0)?;
@@ -571,7 +617,7 @@ fn run() -> Result<()> {
                     c
                 }
             };
-            let opts = render::Opts { mode: mode_id(&mode)?, wire, grid: !nogrid, exposure, transparent: None };
+            let opts = render::Opts { mode: mode_id(&mode)?, wire, grid: !nogrid, exposure, transparent: None, light: None };
             let big = rd.render(&sc, &cam, w * ss, h * ss, &opts)?;
             let img = if ss > 1 { image::imageops::resize(&big, w, h, image::imageops::FilterType::Triangle) } else { big };
             let dir = out_dir(&scene, &out)?;
@@ -611,7 +657,7 @@ fn run() -> Result<()> {
             let mot = motion::check_clip(b, ci);
             warnings.extend(mot.warnings.iter().cloned());
             let rd = render::Renderer::new()?;
-            let opts = render::Opts { mode: mode_id(&mode)?, wire: false, grid: true, exposure: 1.0, transparent: None };
+            let opts = render::Opts { mode: mode_id(&mode)?, wire: false, grid: true, exposure: 1.0, transparent: None, light: None };
             let view_list: Vec<String> = match yaw {
                 Some(y) => vec![format!("yaw:{y}")],
                 None => views.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect(),
@@ -801,7 +847,7 @@ fn run() -> Result<()> {
             let origin_v = render::view_xy(&cam, glam::Vec3::ZERO);
             let pivot_px = [(origin_v.x / half + 1.0) * 0.5 * size as f32, (1.0 - origin_v.y / half) * 0.5 * size as f32];
             let rd = render::Renderer::new()?;
-            let opts = render::Opts { mode: mode_id(&mode)?, wire: false, grid: false, exposure: 1.0, transparent: Some(shadow) };
+            let opts = render::Opts { mode: mode_id(&mode)?, wire: false, grid: false, exposure: 1.0, transparent: Some(shadow), light: None };
             let (cols, rows) = (times.len() as u32, angles.len() as u32);
             let mut atlas = image::RgbaImage::new(cols * size, rows * size);
             let mut tiles = Vec::new();
@@ -910,7 +956,7 @@ fn run() -> Result<()> {
             let t = Instant::now();
             let rd = render::Renderer::new()?;
             let sc = rd.upload(&l.built);
-            let opts = render::Opts { mode: mode_id(&mode)?, wire: false, grid: true, exposure: 1.0, transparent: None };
+            let opts = render::Opts { mode: mode_id(&mode)?, wire: false, grid: true, exposure: 1.0, transparent: None, light: None };
             let dir = out_dir(&scene, &out)?;
             let tmp = dir.join(format!(".{}-frames", stem(&scene)));
             std::fs::create_dir_all(&tmp)?;

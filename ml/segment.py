@@ -7,6 +7,7 @@ orientation (fit.py, compare.py and train.py mirror photo and mask together with
    and a few points well inside it. --no-sam keeps the rough mask.
 usage: .venv/bin/python -I ml/segment.py photo.jpg mask.png [--no-sam]
 """
+import functools
 import sys
 
 import cv2
@@ -31,9 +32,21 @@ def largest_filled(fg):
     return (blob | (1 - flood)).astype(bool)
 
 
-def rough(img):
+@functools.lru_cache(maxsize=1)
+def _deeplab():
     w = DeepLabV3_MobileNet_V3_Large_Weights.DEFAULT
-    net = deeplabv3_mobilenet_v3_large(weights=w).eval()
+    return w, deeplabv3_mobilenet_v3_large(weights=w).eval()
+
+
+@functools.lru_cache(maxsize=1)
+def _sam(dev):
+    from transformers import Sam2Model, Sam2Processor
+
+    return Sam2Processor.from_pretrained(SAM), Sam2Model.from_pretrained(SAM).to(dev).eval()
+
+
+def rough(img):
+    w, net = _deeplab()
     with torch.no_grad():
         out = net(w.transforms()(img).unsqueeze(0))["out"][0].softmax(0)
     fg = out[ANIMALS].sum(0).numpy()
@@ -42,11 +55,8 @@ def rough(img):
 
 
 def sam(img, mask):
-    from transformers import Sam2Model, Sam2Processor
-
     dev = "mps" if torch.backends.mps.is_available() else "cpu"
-    proc = Sam2Processor.from_pretrained(SAM)
-    net = Sam2Model.from_pretrained(SAM).to(dev).eval()
+    proc, net = _sam(dev)
     ys, xs = np.nonzero(mask)
     x0, y0, x1, y1 = xs.min(), ys.min(), xs.max(), ys.max()
     mx, my = 0.06 * (x1 - x0), 0.08 * (y1 - y0)

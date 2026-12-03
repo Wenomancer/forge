@@ -11,6 +11,7 @@ struct U {
     p1: vec4<f32>,        // x exposure, y ground y, z shadow texel (world), w ground fade radius
     p2: vec4<f32>,        // xyz ground centre, w grid on
     bg: vec4<f32>,        // background (display space); w <= 0: transparent, -w = shadow opacity
+    p3: vec4<f32>,        // xyz key colour, w fill / rim / environment strength
 };
 
 @group(0) @binding(0) var<uniform> u: U;
@@ -264,16 +265,17 @@ fn fs_main(i: VOut, @builtin(front_facing) ff: bool) -> FOut {
     }
     let sh = shadow_at(i.wpos, n);
     let nv = max(dot(n, v), 1e-4);
-    var c = light(n, v, l, vec3<f32>(1.0, 0.96, 0.90) * u.key_dir.w, base, metal, rough) * sh;
-    c += light(n, v, normalize(vec3<f32>(-0.8, 0.35, 0.45)), vec3<f32>(0.55, 0.62, 0.78) * 0.9, base, metal, rough);
-    c += light(n, v, normalize(vec3<f32>(-0.2, 0.55, -1.0)), vec3<f32>(1.0) * 1.1, base, metal, rough);
+    let amb = u.p3.w;
+    var c = light(n, v, l, u.p3.rgb * u.key_dir.w, base, metal, rough) * sh;
+    c += light(n, v, normalize(vec3<f32>(-0.8, 0.35, 0.45)), vec3<f32>(0.55, 0.62, 0.78) * 0.9 * amb, base, metal, rough);
+    c += light(n, v, normalize(vec3<f32>(-0.2, 0.55, -1.0)), vec3<f32>(1.0) * 1.1 * amb, base, metal, rough);
     if (i.tl.x >= 0.0) {
         // cards (hair, leaves) are thin: light from behind shines through
-        c += base * max(dot(-n, l), 0.0) * 0.35 * u.key_dir.w * sh;
+        c += base * u.p3.rgb * max(dot(-n, l), 0.0) * 0.35 * u.key_dir.w * sh;
     }
     let f0 = mix(vec3<f32>(0.04), base, metal);
-    c += base * (1.0 - metal) * env(n, 1.0) * 0.30;
-    c += env(reflect(-v, n), rough) * env_brdf(f0, rough, nv) * 0.55;
+    c += base * (1.0 - metal) * env(n, 1.0) * 0.30 * amb;
+    c += env(reflect(-v, n), rough) * env_brdf(f0, rough, nv) * 0.55 * amb;
     if (!ff && mode > 0.5 && mode < 1.5) {
         // clay mode shows back faces in magenta: inside-out or open geometry
         c = mix(c, vec3<f32>(0.9, 0.1, 0.4), 0.6);

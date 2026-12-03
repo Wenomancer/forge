@@ -64,12 +64,14 @@ def main():
     ap.add_argument("--photo", required=True)
     ap.add_argument("--mask", required=True)
     ap.add_argument("--flip", action="store_true")
-    ap.add_argument("--yaw", type=float, default=-90)
-    ap.add_argument("--pitch", type=float, default=10)
+    ap.add_argument("--yaw", type=float, default=None, help="default: the run's")
+    ap.add_argument("--pitch", type=float, default=None, help="default: the run's")
     ap.add_argument("--clip", default=None)
     ap.add_argument("--out", required=True)
     a = ap.parse_args()
     res = json.loads((Path(a.run) / "result.json").read_text())
+    a.yaw = res.get("yaw", -90) if a.yaw is None else a.yaw
+    a.pitch = res.get("pitch", 10) if a.pitch is None else a.pitch
     decl = json.loads(subprocess.run([FORGE, "params", a.scene], capture_output=True, text=True, check=True).stdout)
     default = res.get("start_params") or {k: v["default"] for k, v in decl.items()}
     start_name = "Agin tahmini" if res.get("start") == "init" else "Varsayilan"

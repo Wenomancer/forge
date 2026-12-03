@@ -2,10 +2,14 @@
 built in draft quality and rendered from several side cameras with `forge batch`.
 
 Writes <out>/<id>.<cam>.png (alpha = silhouette) and <out>/labels.jsonl ({"id", "params", "phase"}).
+With --vary (v2): every job gets its own cameras (yaw around the side view, random pitch) and its own light
+(direction, strength, warm/cool colour, ambient), stored in the label as "cams" {name: [yaw, pitch]} and "light".
 usage: .venv/bin/python -I ml/gen_data.py --scene examples/lion.luau --n 2000 --out data/lion_v1 [--clip walk]
+       .venv/bin/python -I ml/gen_data.py --scene examples/lion.luau --n 2500 --out data/lion_v2 --vary
 """
 import argparse
 import json
+import math
 import random
 import subprocess
 import time
@@ -24,6 +28,10 @@ def main():
     ap.add_argument("--size", type=int, default=224)
     ap.add_argument("--chunk", type=int, default=100)
     ap.add_argument("--seed", type=int, default=1)
+    ap.add_argument("--vary", action="store_true", help="per job: cameras (yaw +-YAW, pitch 0..PITCH) and light")
+    ap.add_argument("--views", type=int, default=3, help="with --vary: cameras per job")
+    ap.add_argument("--yaw", type=float, default=25.0)
+    ap.add_argument("--pitch", type=float, default=22.0)
     a = ap.parse_args()
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
@@ -38,12 +46,25 @@ def main():
         for i in range(start, min(a.n, start + a.chunk)):
             p = {k: round(rng.uniform(v["min"], v["max"]), 5) for k, v in decl.items()}
             j = {"id": f"s{i:05d}", "params": p, "phase": round(rng.random(), 4)}
+            if a.vary:
+                cams = {f"v{k}": [round(-90 + rng.uniform(-a.yaw, a.yaw), 2), round(rng.uniform(0, a.pitch), 2)]
+                        for k in range(a.views)}
+                j["cams"] = ",".join(f"{n}={y}:{p}" for n, (y, p) in cams.items())
+                j["cam"] = cams
+                # sun anywhere above the horizon (seen from 15..75 degrees up), warm to cool, harsh to soft
+                az, el = rng.uniform(0, 2 * math.pi), math.radians(rng.uniform(15, 75))
+                warm = rng.uniform(-1, 1)
+                j["light"] = {"dir": [round(math.cos(el) * math.sin(az), 4), round(math.sin(el), 4), round(math.cos(el) * math.cos(az), 4)],
+                              "power": round(rng.uniform(1.5, 5.0), 3),
+                              "color": [round(1.0, 3), round(0.95 - 0.04 * warm, 3), round(0.9 - 0.2 * warm, 3)] if warm > 0
+                              else [round(0.9 + 0.1 * warm, 3), round(0.95 + 0.02 * warm, 3), 1.0],
+                              "env": round(rng.uniform(0.3, 1.4), 3)}
             if j["id"] not in done:
                 jobs.append(j)
         if not jobs:
             continue
         jf = out / "jobs.jsonl"
-        jf.write_text("".join(json.dumps(j) + "\n" for j in jobs))
+        jf.write_text("".join(json.dumps({k: v for k, v in j.items() if k != "cam"}) + "\n" for j in jobs))
         cmd = [FORGE, "batch", a.scene, "--jobs", str(jf), "--cams", a.cams, "--size", str(a.size), "--draft", "-o", str(out)]
         if a.clip:
             cmd += ["--clip", a.clip]
@@ -52,7 +73,10 @@ def main():
         with labels.open("a") as f:
             for j in jobs:
                 if res.get(j["id"], {}).get("ok"):
-                    f.write(json.dumps(j) + "\n")
+                    lab = {k: v for k, v in j.items() if k != "cams"}
+                    if "cam" in lab:
+                        lab["cams"] = lab.pop("cam")
+                    f.write(json.dumps(lab) + "\n")
                     ok += 1
                 else:
                     bad += 1
