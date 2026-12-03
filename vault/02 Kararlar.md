@@ -10,3 +10,6 @@
 - 2026-12-03 — Heykel gürültüsünün yeri açık: `S.noise{}` listede nereye konursa oraya kadar olanı bozar; gizli sıra kuralı yok. `sculpt{noise=}` en sona uygulanır.
 - 2026-12-03 — Ağ çıkarıcı hücre başına değil yama başına köşe üretir (belirsiz yüzde merkez işaretiyle karar), böylece ince parçalar manifold kalır.
 - 2026-12-03 — UV varsayılanı "auto": primitif kendi UV'sini korur, heykel kutu izdüşümü alır; `uvscale` = 1 tekrar kaç metre (aynı değer = aynı doku yoğunluğu).
+- 2026-12-03 — Hareket kontrolü mutlak gömülmeye değil, dinlenme pozuna göre artışa bakar: duran modelde bilinçli iç içe geçmeler (bant tahtanın içinde) uyarı vermez, yalnız hareketin yarattığı gömülme uyarı verir.
+- 2026-12-03 — Menteşeli parçalarda pivot, hareketli parçanın en dış kenarına konur (sandık: bantların arkası). Böylece dönüşte hiçbir nokta eksenin arkasından gövdeye inmez.
+- 2026-12-03 — Sprite sheet'te kamera değil model döner: ışık ve gölge her yönde aynı kalır, ayak pikseli sabit. Satır = ekrandaki bakış yönü (S izleyiciye, E ekran sağı).

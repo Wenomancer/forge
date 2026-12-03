@@ -11,3 +11,9 @@
   - `S.noise` adımı: gürültü listede nereye yazılırsa orada uygulanır (kırık yüzler pürüzlü, düz taban temiz). `paint` parçası şekli değiştirmeden boyar (yosun, yüz, karın).
   - Aslan v2: tutam yele için hücresel (Worley) gürültü; yüz renkleri paint ile. Bağımsız eleştiri: "aslan olarak okunuyor ama peluş oyuncak gibi" → v3 listesi `03 Yapılacaklar`.
   - UV: kutu/silindir/küre izdüşümü, dikişte köşe bölme; aslan/sandık/kaya dama tahtası temiz. 13 test geçiyor, 4 örneğin glb'si doğrulamadan temiz.
+- 2026-12-03 sabah (sametcakmak-65 onayıyla: aslan v3 → çarpışma kontrolü → sprite sheet):
+  - Aslan v3: eleştiri listesindeki maddeler uygulandı (20.5k üçgen, kontrol temiz). Renk lekelerinin sınırları hâlâ sert → v4.
+  - Hareket kontrolü (`src/motion.rs`): her klipte en çok 60 poz. Hareketli parçanın başka parçaya dinlenme halinden fazla gömülmesini (sarım sayısı + yüzey örnekleri), yalnızca hareketli parçaya dayanan sabit parçayı ve havada kalan parçayı yakalıyor. Eski sandıkta kapak bantlarının arka tahtaya 7 mm, gövde bantlarına 10 mm gömüldüğünü buldu: şeritteki koyu kırıntılar buydu.
+  - Sandık v2: menteşe ekseni en dış arka kenara (bantların arkası) taşındı → bütün kapak eksenin önünde, açılırken hiçbir şey gövdeye girmiyor. Gövde ve kapak içi oyuk. Gövde bantları içten geçen dolu kutulardı (açık sandıkta içeride siyah duvar gibi görünüyordu): dıştan saran kayışlara çevrildi. İçeride altın yığını (gürültülü heykel + 3 sikke + 3 taş).
+  - Sprite sheet: kamera ve ışık sabit, model kendi ekseninde dönüyor → her yön aynı ışıkta, ayak pikseli sabit. Saydam arka planda zemin yalnız gölge olarak kalıyor. MSAA kenarları doğrusal uzayda premultiply'dan çözülüyor, 2x süper örnekleme premultiplied ortalama ile (koyu saçak yok, testli).
+  - 15 test geçiyor; 4 örnek glb doğrulamadan temiz.

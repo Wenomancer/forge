@@ -6,13 +6,12 @@
 - [ ] GitHub özel repo açılsın mı?
 
 ## Sıradaki
-- [ ] Aslan v3 — bağımsız eleştiriden (2026-12-03): kafa %20 büyük, daha geniş/kutumsu ağız, kehribar göz; yele omuzlara ve göğse akan, uçları koyu; omuz kürek kemiği, dirsek, diz/topuk kıvrımı, karın içe çekik; pençelerde parmak; kuyruk kalın + hafif S + büyük koyu püskül; karın/iç bacak açık rengi yumuşak geçişli (şu an keskin lekeler); boyun kalın
+- [ ] Aslan v4: renk geçişleri hâlâ keskin (paint sınırları yumuşak karışmıyor: paint'e `blend` ile renk geçişi); yeni bağımsız eleştiri
+- [ ] Yürüyüş animasyonu (dört ayaklı iskelet + skinning) — sprite sheet'in asıl kullanım alanı
 - [ ] Doku/renk atlası: UV'ler hazır; prosedürel doku bake (gürültü renkleri, ton geçişi) PNG olarak glb'ye
-- [ ] Hareketli parçaların çarpışma kontrolü (`forge anim`: kapak gövdenin içinden geçiyor mu)
 - [ ] Animasyon: iskelet şablonları (dört ayaklı, iki ayaklı), prosedürel yürüyüş, skinning (heykeller için)
-- [ ] 2D: sprite sheet (3D'den render ederek), SVG/Lottie
+- [ ] 2D: piksel-art modu (en yakın komşu, palet), SVG/Lottie
 - [ ] MCP sarmalayıcı (look/build/render araç olarak)
-- [ ] Sandık içi oyuk + altın yığını (paint + gürültü ile)
 
 ## Bitti
 - [x] 2026-12-02 Motor iskeleti: Luau sahne, primitifler, glb, kontrol raporu, headless render, kontak sayfası, turntable
@@ -24,3 +23,7 @@
 - [x] 2026-12-03 gece Heykel gürültüsü: bumps/ridged/strands, parça/heykel/`S.noise` adımı; `paint` parçaları; ince yerlerde bile kapalı yüzey (hücre başına yama köşesi) (037324d); kaya örneği
 - [x] 2026-12-03 gece Aslan v2: gerçek oranlar, tutamlı yele (hücresel gürültü), paint ile yüz/burun/göz/karın; minik kopuk parçalar otomatik atılıyor (027a80c)
 - [x] 2026-12-03 gece UV: box/cyl/sphere izdüşüm, `uv`/`uvscale`, `--mode uv` dama tahtası, raporda UV kapsamı (2e228fc)
+- [x] 2026-12-03 Aslan v3 (eleştiri listesinden: büyük kafa, kutu ağız, kehribar göz, kulaklar kafatasında, iki tonlu akan yele, kalça/topuk/parmak, S kuyruk) (df2b404)
+- [x] 2026-12-03 Hareket kontrolü: dinlenmeye göre fazladan gömülme, geride kalan parça, havada kalan parça; `anim` + `check` (3831a09)
+- [x] 2026-12-03 Sandık v2: içi oyuk gövde + kapak, menteşe en dış arka kenarda (bantlar artık gövdeye girmiyor), dıştan saran kayışlar, altın yığını + sikke + taşlar (3831a09)
+- [x] 2026-12-03 Sprite sheet: `forge sprites` saydam kareler, yön satırları, klip sütunları, sabit pivot pikseli, JSON atlas (327e324)
