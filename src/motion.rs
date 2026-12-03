@@ -133,12 +133,66 @@ fn point_seg(p: Vec3, a: Vec3, b: Vec3) -> f32 {
     (p - (a + ab * t)).length()
 }
 
+/// Does the skin carried by bone `a` go inside the body where bone `b` is (or the other way round)? Surface points
+/// of one limb, nudged 2 mm outwards, should be outside the closed skin; inside it with the other limb's skin as the
+/// nearest surface (not counting its own) means it passed into that limb. Returns the deepest such point's distance
+/// to the other limb's surface (None below 5 mm).
+fn skin_crossing(b: &Built, pose: &[Mat4], bone_a: usize, bone_b: usize) -> Option<f32> {
+    let mut worst = 0.0f32;
+    for (pi, part) in b.parts.iter().enumerate() {
+        let Some(sk) = &part.skin else { continue };
+        let (Some(ja), Some(jb)) = (sk.joints.iter().position(|&x| x == bone_a), sk.joints.iter().position(|&x| x == bone_b)) else { continue };
+        let mut tris = Vec::new();
+        let mut owner = Vec::new(); // dominant joint of each triangle's first vertex
+        let mut pts: Vec<(Vec3, usize)> = Vec::new(); // (nudged point, its joint)
+        for s in &part.subs {
+            let m = b.sub_world(pi, s, pose);
+            for t in m.idx.chunks_exact(3) {
+                tris.push([m.pos[t[0] as usize], m.pos[t[1] as usize], m.pos[t[2] as usize]]);
+                owner.push(s.joints[t[0] as usize][0] as usize);
+            }
+            for v in 0..m.pos.len() {
+                let (jj, ww) = (s.joints[v], s.weights[v]);
+                let j = jj[0] as usize;
+                if (j == ja || j == jb) && ww[0] > 0.6 {
+                    pts.push((m.pos[v] + m.nrm[v] * 0.002, j));
+                }
+            }
+        }
+        let step = (pts.len() / 400).max(1);
+        for (p, j) in pts.iter().step_by(step) {
+            if winding(*p, &tris) < 0.5 {
+                continue;
+            }
+            let other = if *j == ja { jb } else { ja };
+            // the nearest skin that is not this limb's own must be the other limb's: a point inside the body next to
+            // the chest or flank is a fold at its own joint (armpit, groin), not a crossing
+            let (mut d, mut who) = (f32::MAX, usize::MAX);
+            for (t, o) in tris.iter().zip(&owner) {
+                if *o == *j {
+                    continue;
+                }
+                let dd = tri_dist(*p, t[0], t[1], t[2]);
+                if dd < d {
+                    d = dd;
+                    who = *o;
+                }
+            }
+            if who == other {
+                worst = worst.max(d);
+            }
+        }
+    }
+    (worst > 0.005).then_some(worst)
+}
+
 struct Bone<'a> {
     node: &'a ExNode,
     parent: Option<usize>,
     /// node id the bone's segment ends at (first bone or contact child)
     end: Option<usize>,
-    /// the single contact marker below it (limb bones only)
+    /// which limb or appendage it belongs to: the contact marker below a leg bone, or the first bone of a
+    /// chain without contacts (tail, neck + head); None for the trunk (bones with several contacts below)
     limb: Option<usize>,
 }
 
@@ -151,22 +205,31 @@ fn bones_of(root: &ExNode) -> Vec<Bone<'_>> {
             contacts_below(c, out);
         }
     }
-    fn go<'a>(n: &'a ExNode, parent: Option<usize>, out: &mut Vec<Bone<'a>>) {
-        let me = if n.bone {
+    fn go<'a>(n: &'a ExNode, parent: Option<usize>, chain: Option<usize>, trunk_has_contacts: bool, out: &mut Vec<Bone<'a>>) {
+        let (me, chain) = if n.bone {
             let mut cs = Vec::new();
             contacts_below(n, &mut cs);
             let end = n.children.iter().find(|c| c.bone || c.contact).map(|c| c.id);
-            out.push(Bone { node: n, parent, end, limb: (cs.len() == 1).then(|| cs[0]) });
-            Some(n.id)
+            let group = match cs.len() {
+                1 => Some(cs[0]),
+                // a chain with no feet (tail, neck/head) hanging off a trunk that has feet
+                0 if trunk_has_contacts => Some(chain.unwrap_or(n.id) + 1_000_000),
+                _ => None,
+            };
+            let chain = if cs.is_empty() { chain.or(Some(n.id)) } else { None };
+            out.push(Bone { node: n, parent, end, limb: group });
+            (Some(n.id), chain)
         } else {
-            parent
+            (parent, chain)
         };
         for c in &n.children {
-            go(c, me, out);
+            go(c, me, chain, trunk_has_contacts, out);
         }
     }
+    let mut cs = Vec::new();
+    contacts_below(root, &mut cs);
     let mut out = Vec::new();
-    go(root, None, &mut out);
+    go(root, None, None, !cs.is_empty(), &mut out);
     out
 }
 
@@ -402,15 +465,23 @@ pub fn check_clip(b: &Built, ci: usize) -> MotionReport {
     if worst.len() > 8 {
         warnings.push(format!("... and {} more sinking pairs", worst.len() - 8));
     }
+    let mut nodes_all = Vec::new();
+    crate::build::flat_nodes(&b.root, &mut nodes_all);
+    let has_feet = nodes_all.iter().any(|x| x.contact);
     for (i, h) in hang.iter().enumerate() {
+        if b.parts[i].skin.is_some() && has_feet {
+            continue;
+        }
         if let Some(t) = h {
             warnings.push(format!("t={t:.2}s: '{}' hangs in the air (it touches nothing that reaches the ground)", names(i)));
         }
     }
-    // 4. feet: contact markers, in the ground's frame (in-place clips move the ground at -speed)
+    // 4. feet: contact markers, in the ground's frame (in-place clips move the ground at -speed); the ground is
+    // y = 0 by convention (a model whose lowest vertex is a few mm off it still stands on y = 0)
     let bones = bones_of(&b.root);
     let mut all = Vec::new();
     crate::build::flat_nodes(&b.root, &mut all);
+    let ground = if ground.abs() < 0.01 { 0.0 } else { ground };
     let mut feet = Vec::new();
     for cn in all.iter().filter(|x| x.contact) {
         let slot = b.node_slot(cn.id);
@@ -459,30 +530,59 @@ pub fn check_clip(b: &Built, ci: usize) -> MotionReport {
     // 5. limbs passing through each other: capsules around limb bones, sized from the skin
     let pos_of = |p: &[Mat4], id: usize| p[b.node_slot(id)].transform_point3(Vec3::ZERO);
     let mut radius: Vec<Option<f32>> = vec![None; bones.len()];
+    // leaf bones (tail tip, head) have no child to end at: their segment runs from the joint to twice the
+    // centroid of the vertices they carry, kept in the bone's local frame so it follows the pose
+    let mut leaf_end: Vec<Option<Vec3>> = vec![None; bones.len()];
     for (bi, bn) in bones.iter().enumerate() {
         if bn.limb.is_none() {
             continue;
         }
-        let (a, e) = (pos_of(&rest, bn.node.id), bn.end.map_or(pos_of(&rest, bn.node.id), |x| pos_of(&rest, x)));
-        let mut ds: Vec<f32> = Vec::new();
-        for (pi, part) in b.parts.iter().enumerate() {
-            let Some(sk) = &part.skin else { continue };
-            let Some(j) = sk.joints.iter().position(|&x| x == bn.node.id) else { continue };
-            for s in &part.subs {
-                let m = b.sub_world(pi, s, &rest);
-                for (v, (jj, ww)) in s.joints.iter().zip(&s.weights).enumerate() {
-                    if jj[0] as usize == j && ww[0] > 0.5 {
-                        ds.push(point_seg(m.pos[v], a, e));
+        let dominant = |bn: &Bone| -> Vec<Vec3> {
+            let mut out = Vec::new();
+            for (pi, part) in b.parts.iter().enumerate() {
+                let Some(sk) = &part.skin else { continue };
+                let Some(j) = sk.joints.iter().position(|&x| x == bn.node.id) else { continue };
+                for s in &part.subs {
+                    let m = b.sub_world(pi, s, &rest);
+                    for (v, (jj, ww)) in s.joints.iter().zip(&s.weights).enumerate() {
+                        if jj[0] as usize == j && ww[0] > 0.5 {
+                            out.push(m.pos[v]);
+                        }
                     }
                 }
             }
+            out
+        };
+        let pts = dominant(bn);
+        if pts.len() < 8 {
+            continue;
         }
-        if ds.len() >= 8 {
-            ds.sort_by(|x, y| x.total_cmp(y));
-            radius[bi] = Some(ds[ds.len() / 2]);
-        }
+        let a = pos_of(&rest, bn.node.id);
+        let e = match bn.end {
+            Some(x) => pos_of(&rest, x),
+            None => {
+                let c = pts.iter().fold(Vec3::ZERO, |s, p| s + *p) / pts.len() as f32;
+                let e = a + (c - a) * 2.0;
+                leaf_end[bi] = Some(rest[b.node_slot(bn.node.id)].inverse().transform_point3(e));
+                e
+            }
+        };
+        // the limb's core: 30th percentile of its vertices' distance from the bone (a median counts the
+        // muscle bulk of haunches and shoulders, which overlaps its neighbours without anything passing through)
+        let mut ds: Vec<f32> = pts.iter().map(|p| point_seg(*p, a, e)).collect();
+        ds.sort_by(|x, y| x.total_cmp(y));
+        radius[bi] = Some(ds[ds.len() * 3 / 10]);
     }
-    let seg = |p: &[Mat4], bn: &Bone| (pos_of(p, bn.node.id), bn.end.map_or(pos_of(p, bn.node.id), |x| pos_of(p, x)));
+    let seg = |p: &[Mat4], bi: usize| {
+        let bn = &bones[bi];
+        let a = pos_of(p, bn.node.id);
+        let e = match (bn.end, leaf_end[bi]) {
+            (Some(x), _) => pos_of(p, x),
+            (None, Some(local)) => p[b.node_slot(bn.node.id)].transform_point3(local),
+            _ => a,
+        };
+        (a, e)
+    };
     let mut crossing: Vec<(f32, f32, usize, usize)> = Vec::new();
     for i in 0..bones.len() {
         for j in i + 1..bones.len() {
@@ -490,10 +590,10 @@ pub fn check_clip(b: &Built, ci: usize) -> MotionReport {
             if bones[i].limb == bones[j].limb {
                 continue;
             }
-            let ((a0, a1), (b0, b1)) = (seg(&rest, &bones[i]), seg(&rest, &bones[j]));
+            let ((a0, a1), (b0, b1)) = (seg(&rest, i), seg(&rest, j));
             let d0 = (ri + rj - seg_dist(a0, a1, b0, b1)).max(0.0);
             for (p, &t) in poses.iter().zip(&times) {
-                let ((a0, a1), (b0, b1)) = (seg(p, &bones[i]), seg(p, &bones[j]));
+                let ((a0, a1), (b0, b1)) = (seg(p, i), seg(p, j));
                 let extra = ri + rj - seg_dist(a0, a1, b0, b1) - d0;
                 if extra > 0.01 {
                     match crossing.iter_mut().find(|x| x.2 == i && x.3 == j) {
@@ -505,9 +605,18 @@ pub fn check_clip(b: &Built, ci: usize) -> MotionReport {
             }
         }
     }
+    // the capsules only flag candidates; confirm on the deformed skin at the worst moment
     crossing.sort_by(|x, y| y.0.total_cmp(&x.0));
-    for (extra, t, i, j) in crossing.iter().take(6) {
-        warnings.push(format!("t={t:.2}s: limbs '{}' and '{}' pass through each other ({:.3} m)", bones[*i].node.name, bones[*j].node.name, extra));
+    let mut confirmed = Vec::new();
+    for (_, t, i, j) in crossing.iter().take(12) {
+        let k = times.iter().position(|x| x == t).unwrap_or(0);
+        if let Some(depth) = skin_crossing(b, &poses[k], bones[*i].node.id, bones[*j].node.id) {
+            confirmed.push((depth, *t, *i, *j));
+        }
+    }
+    confirmed.sort_by(|x, y| y.0.total_cmp(&x.0));
+    for (depth, t, i, j) in confirmed.iter().take(6) {
+        warnings.push(format!("t={t:.2}s: limbs '{}' and '{}' pass through each other ({:.3} m deep)", bones[*i].node.name, bones[*j].node.name, depth));
     }
 
     // 6. bob: vertical travel of the skeleton's root bone

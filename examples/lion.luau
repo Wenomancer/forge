@@ -14,13 +14,19 @@ local amber    = mat{ name = "eye", color = "#c8901e", rough = 0.25 }
 local rig = quadruped{
 	hips = { 0, 0.86, -0.46 }, spine = { 0, 0.86, -0.08 }, chest = { 0, 0.88, 0.30 },
 	neck = { 0, 1.02, 0.52 }, head = { 0, 1.22, 0.86 },
-	tail = { { 0, 0.96, -0.64 }, { 0, 0.80, -1.00 }, { 0, 0.55, -1.13 }, { 0, 0.43, -1.30 } },
-	-- shoulder, elbow, wrist, toe pads (where the paw pivots when the heel lifts)
+	-- tail hangs low and curls up at the tip
+	tail = { { 0, 0.96, -0.64 }, { 0, 0.74, -0.86 }, { 0, 0.52, -0.98 }, { 0, 0.40, -1.06 } },
+	-- shoulder, elbow, wrist, toe pads (where the paw pivots when the heel lifts); top of the shoulder blade
 	front = { { 0.18, 0.80, 0.36 }, { 0.19, 0.50, 0.30 }, { 0.18, 0.14, 0.45 }, { 0.18, 0, 0.67 } },
+	blade = { 0.14, 0.98, 0.33 },
 	-- hip, knee, hock, toe pads
-	hind = { { 0.17, 0.80, -0.48 }, { 0.19, 0.46, -0.56 }, { 0.19, 0.28, -0.81 }, { 0.19, 0, -0.505 } },
+	hind = { { 0.17, 0.80, -0.48 }, { 0.19, 0.46, -0.50 }, { 0.19, 0.30, -0.76 }, { 0.19, 0, -0.505 } },
 }
-walk{ rig = rig, name = "walk", length = 1.2, stride = 0.45, lift = 0.08, duty = 0.62, bob = 0.012, center = 0.8 }
+walk{ rig = rig, name = "walk", length = 1.2, stride = 0.6, duty = 0.62,
+	center = { front = 0.9, hind = 0.5 }, offset = { hind = 0.03 }, track = { front = 0.14, hind = 0.15 },
+	lift = { front = 0.13, hind = 0.09 }, roll = { front = 40, hind = 35 }, curl = { front = 95, hind = 45 },
+	bob = 0.012, blade = 0.03, blade_swing = 10, body_roll = 3, yaw = 3, shift = 0.012,
+	head = 8, nod = 4, tail = { sway = 14, lag = 0.1, bounce = 3 } }
 
 return group{ name = "lion",
 	rig,
@@ -30,10 +36,10 @@ return group{ name = "lion",
 		S.ellipsoid{ bone = "chest", at = { 0, 0.78, 0.34 }, r = { 0.29, 0.36, 0.30 }, blend = 0.18 },
 		S.sphere{ bone = "hips", at = { 0, 0.86, -0.50 }, r = 0.27, blend = 0.2 },
 		S.ellipsoid{ bone = "hips", at = { 0.14, 0.78, -0.52 }, r = { 0.15, 0.27, 0.25 }, blend = 0.14, mirror = "x" }, -- haunches
-		S.ellipsoid{ bone = "chest", at = { 0.13, 1.00, 0.30 }, r = { 0.09, 0.14, 0.15 }, blend = 0.1, mirror = "x" },   -- shoulder blades
+		S.ellipsoid{ bone = "scapula_L", at = { 0.13, 1.00, 0.30 }, r = { 0.09, 0.14, 0.15 }, blend = 0.1, mirror = "x" },   -- shoulder blades
 		-- front legs: upper arm, elbow behind, forearm to the wrist, big paw with toes
-		S.ellipsoid{ bone = "upperarm_L", at = { 0.18, 0.60, 0.34 }, r = { 0.12, 0.22, 0.15 }, blend = 0.1, mirror = "x" },
-		S.sphere{ bone = "forearm_L", at = { 0.19, 0.50, 0.23 }, r = 0.075, blend = 0.06, mirror = "x" },
+		S.ellipsoid{ bone = "upperarm_L", at = { 0.18, 0.60, 0.34 }, r = { 0.12, 0.22, 0.15 }, blend = 0.14, mirror = "x" },
+		S.ellipsoid{ bone = "forearm_L", at = { 0.19, 0.49, 0.25 }, r = { 0.06, 0.085, 0.06 }, blend = 0.07, mirror = "x" }, -- elbow
 		S.cone{ bone = "forearm_L", a = { 0.18, 0.55, 0.38 }, b = { 0.18, 0.14, 0.45 }, r = 0.105, r2 = 0.08, blend = 0.06, mirror = "x" },
 		S.ellipsoid{ bone = "paw_L", at = { 0.18, 0.07, 0.52 }, r = { 0.115, 0.07, 0.15 }, blend = 0.05, mirror = "x" },
 		S.sphere{ bone = "paw_L", at = { 0.13, 0.04, 0.635 }, r = 0.038, blend = 0.02, mirror = "x" },
@@ -41,9 +47,9 @@ return group{ name = "lion",
 		S.sphere{ bone = "paw_L", at = { 0.23, 0.04, 0.635 }, r = 0.038, blend = 0.02, mirror = "x" },
 		-- hind legs: thigh, shank back to the hock, hock bump, metatarsus forward to the paw
 		S.ellipsoid{ bone = "thigh_L", at = { 0.17, 0.66, -0.50 }, r = { 0.14, 0.30, 0.25 }, blend = 0.12, mirror = "x" },
-		S.cone{ bone = "shin_L", a = { 0.19, 0.46, -0.58 }, b = { 0.19, 0.27, -0.80 }, r = 0.10, r2 = 0.07, blend = 0.06, mirror = "x" },
-		S.sphere{ bone = "foot_L", at = { 0.19, 0.29, -0.83 }, r = 0.055, blend = 0.04, mirror = "x" },
-		S.cone{ bone = "foot_L", a = { 0.19, 0.27, -0.80 }, b = { 0.19, 0.10, -0.70 }, r = 0.07, r2 = 0.075, blend = 0.04, mirror = "x" },
+		S.cone{ bone = "shin_L", a = { 0.19, 0.46, -0.52 }, b = { 0.19, 0.31, -0.75 }, r = 0.10, r2 = 0.07, blend = 0.06, mirror = "x" },
+		S.sphere{ bone = "foot_L", at = { 0.19, 0.30, -0.785 }, r = 0.055, blend = 0.04, mirror = "x" },
+		S.cone{ bone = "foot_L", a = { 0.19, 0.29, -0.76 }, b = { 0.19, 0.10, -0.68 }, r = 0.07, r2 = 0.075, blend = 0.04, mirror = "x" },
 		S.ellipsoid{ bone = "foot_L", at = { 0.19, 0.06, -0.64 }, r = { 0.10, 0.06, 0.13 }, blend = 0.05, mirror = "x" },
 		S.sphere{ bone = "foot_L", at = { 0.15, 0.036, -0.535 }, r = 0.034, blend = 0.02, mirror = "x" },
 		S.sphere{ bone = "foot_L", at = { 0.19, 0.038, -0.525 }, r = 0.036, blend = 0.02, mirror = "x" },
@@ -69,11 +75,12 @@ return group{ name = "lion",
 			noise = { amp = 0.05, size = 0.1, kind = "strands", octaves = 2, seed = 5 } },
 		-- ears on top of the skull, in front of the mane
 		S.ellipsoid{ bone = "head", at = { 0.155, 1.425, 0.97 }, r = { 0.062, 0.062, 0.032 }, rot = { -15, 0, -20 }, blend = 0.025, mirror = "x" },
-		-- tail: thick base, a gentle S, a big tapered tuft
-		S.cone{ bone = "tail1", a = { 0, 0.98, -0.66 }, b = { 0, 0.80, -1.00 }, r = 0.06, r2 = 0.045, blend = 0.06 },
-		S.cone{ bone = "tail2", a = { 0, 0.80, -1.00 }, b = { 0, 0.55, -1.13 }, r = 0.045, r2 = 0.036, blend = 0.03 },
-		S.cone{ bone = "tail3", a = { 0, 0.55, -1.13 }, b = { 0, 0.43, -1.30 }, r = 0.036, r2 = 0.032, blend = 0.03 },
-		S.ellipsoid{ bone = "tail4", at = { 0, 0.41, -1.38 }, r = { 0.06, 0.06, 0.11 }, rot = { 25, 0, 0 }, blend = 0.03, mat = mane,
+		-- tail: thick base hanging low, the tip curling up and back into a big tuft
+		S.cone{ bone = "tail1", a = { 0, 0.97, -0.66 }, b = { 0, 0.74, -0.86 }, r = 0.06, r2 = 0.045, blend = 0.06 },
+		S.cone{ bone = "tail2", a = { 0, 0.74, -0.86 }, b = { 0, 0.52, -0.98 }, r = 0.045, r2 = 0.036, blend = 0.03 },
+		S.cone{ bone = "tail3", a = { 0, 0.52, -0.98 }, b = { 0, 0.40, -1.06 }, r = 0.036, r2 = 0.032, blend = 0.03 },
+		S.cone{ bone = "tail4", a = { 0, 0.40, -1.06 }, b = { 0, 0.42, -1.15 }, r = 0.032, r2 = 0.03, blend = 0.03 },
+		S.ellipsoid{ bone = "tail4", at = { 0, 0.45, -1.21 }, r = { 0.06, 0.06, 0.11 }, rot = { -30, 0, 0 }, blend = 0.03, mat = mane,
 			noise = { amp = 0.03, size = 0.04, kind = "strands", seed = 7 } },
 		-- colour: soft (blend) for big areas: darker back, light belly, lighter mane around the face, face mask;
 		-- hard (no blend) for small crisp details: ears, nose, eyes

@@ -112,42 +112,53 @@ moving parts (it was left out of the moving group), and when a part ends up hang
 ## Skeletons and walking (creatures that bend)
 A sculpt can be skinned: its surface follows a skeleton of `bone{}` nodes instead of moving in one piece.
 ```lua
-local rig = quadruped{                                    -- world positions (m) of the joints
+local rig = quadruped{                                    -- world positions (m) of the joints, left legs (+X)
   hips = {0, 0.86, -0.46}, spine = {0, 0.86, -0.08}, chest = {0, 0.88, 0.30}, neck = {0, 1.02, 0.52}, head = {0, 1.22, 0.86},
-  tail = { {0, 0.96, -0.64}, {0, 0.80, -1.00}, {0, 0.55, -1.13} },                -- base to tip
+  tail = { {0, 0.96, -0.64}, {0, 0.74, -0.86}, {0, 0.52, -0.98}, {0, 0.40, -1.06} },   -- base to tip
   front = { {0.18, 0.80, 0.36}, {0.19, 0.50, 0.30}, {0.18, 0.14, 0.45}, {0.18, 0, 0.67} },  -- shoulder, elbow, wrist, toe pads
-  hind  = { {0.17, 0.80, -0.48}, {0.19, 0.46, -0.56}, {0.19, 0.28, -0.81}, {0.19, 0, -0.505} }, -- hip, knee, hock, toe pads
-}                                                         -- left legs (+X), mirrored to the right
-walk{ rig = rig, name = "walk", length = 1.2, stride = 0.45, lift = 0.08, center = 0.8 }
+  blade = {0.14, 0.98, 0.33},                             -- top of the shoulder blade
+  hind  = { {0.17, 0.80, -0.48}, {0.19, 0.46, -0.50}, {0.19, 0.30, -0.76}, {0.19, 0, -0.505} }, -- hip, knee, hock, toe pads
+}
+walk{ rig = rig, stride = 0.6, center = {front = 0.9, hind = 0.5}, offset = {hind = 0.03}, track = {front = 0.14, hind = 0.15},
+      lift = {front = 0.13, hind = 0.09}, head = 8 }
 return group{ name = "lion", rig,                          -- the rig sits in the top group, no offset
   sculpt{ name = "body", skin = "hips", bone = "spine", voxel = 0.01, tris = 18000,
-    S.ellipsoid{ bone = "chest", at = ..., r = ... },      -- each part says which bone carries it
-    S.cone{ bone = "forearm_L", a = ..., b = ..., mirror = "x" },   -- mirrored parts use forearm_R
+    S.ellipsoid{ bone = "scapula_L", at = ..., r = ..., mirror = "x" },   -- each part says which bone carries it
+    S.cone{ bone = "forearm_L", a = ..., b = ..., mirror = "x" },        -- mirrored parts use forearm_R
   },
 }
 ```
-- `quadruped{}` makes the bones hips (root), spine, chest, neck, head, tail1..n, upperarm/forearm/paw_L/R,
+- `quadruped{}` makes the bones hips (root), spine, chest, neck, head, tail1..n, scapula_L/R, upperarm/forearm/paw_L/R,
   thigh/shin/foot_L/R and the contact markers contact_front_L/R, contact_hind_L/R (at the toe pads). Put the toe
-  point at the front-bottom of the toes: the paw turns about it when the heel lifts.
+  point at the front-bottom of the toes (the paw turns about it when the heel lifts) and let the toe pads touch y = 0.
+  Tag the shoulder-blade parts `scapula_L`.
 - By hand: `bone{ name =, at = (from the parent bone), children }` and `contact{ name =, at = }` (a foot touching the
   ground). A bone holds only bones and contacts.
 - Sculpt `skin = "<root bone>"`, part `bone = "<name>"` (default: the sculpt's `bone`, else the root). Each vertex
   follows up to 4 bones, weighted by how close it is to their parts and their `blend` (overlap and blend the parts
-  at joints: elbows, hocks, the neck). Exported as a glTF skin.
-- `walk{ rig, name = "walk", length = 1.2, stride = 0.35, lift = 0.07, duty = 0.62, bob = 0.012, center = 0.5,
-  roll = 20, curl = {front = 60, hind = 35}, nod = 2, sway = 6, phase = {hind_L = 0, front_L = 0.25, hind_R = 0.5,
-  front_R = 0.75}, fps }`: an in-place walk cycle. Each paw is planted for `duty` of the cycle and slides back
-  `stride` m under the body, then swings forward `lift` m high. Legs follow by two-bone IK; the heel lifts by `roll`°
-  at toe-off (about the toe, so it does not slide), the paw folds by `curl`° in the swing. `center` places the stance
-  (0 = around the rest paw, 1 = under the shoulder/hip). `bob` (m) = body rise and fall, `nod` (°) head, `sway` (°)
-  tail. A stride the legs cannot reach is an error that says the longest one that works.
+  at joints: elbows, hocks, the neck; a bigger blend = a softer bend). Exported as a glTF skin.
+- `walk{ rig, name = "walk", length = 1.2, stride = 0.35, duty = 0.62, center, offset, track, lift, roll, curl, bob,
+  body_roll, yaw, shift, blade, blade_swing, head, nod, tail = {sway, lag, bounce}, phase, fps }`: an in-place walk.
+  - Paws: each is planted for `duty` of the cycle and slides back `stride` m under the body. `center` places the
+    stance (0 = around the rest paw, 1 = under the shoulder/hip), `offset` moves it forward (m), `track` = the paws'
+    distance from the middle. At toe-off the heel lifts `roll`° about the toe pads (35-40). In the swing the
+    wrist/hock rises `lift` m first and travels forward after, while the paw flexes `curl`° against the forearm/shin
+    (front 90-100, hind 40-50: toes trailing), then it opens and lands flat. Legs follow by two-bone IK in 3D.
+  - Body: withers and hips each rise `bob` m as their legs pass under them (the back pitches), roll `body_roll`°
+    towards the swinging legs, the spine bends `yaw`°, the body shifts `shift` m over the supporting side, the chest
+    sinks `blade` m between the shoulder blades in the stance (the blade top stands out) and each blade swings
+    `blade_swing`° with its leg. `head` lowers the head (deg), `nod` dips it after each front footfall.
+  - Tail: swings `sway`° at the tip, each segment `lag` of a cycle behind the one before, with a little `bounce`.
+  - Numbers per leg can be `{front =, hind =}`. `phase` = touch-down of each paw (fraction of the cycle); the default
+    is a lateral-sequence walk (hind_L 0, front_L 0.25, hind_R 0.5, front_R 0.75).
+  - A stride the planted legs cannot reach is an error that says the longest one that works.
 - A clip's `speed = {x, y, z}` (m/s) is the ground speed of an in-place cycle (walk sets it to stride / (duty × length)):
   the game moves the object at this speed. It is in the glTF animation `extras.speed` and the sprite atlas.
 - Motion checks for skeletons: a contact marker that slides more than 5 mm while planted (in the ground's frame, so
-  speed counts), goes more than 3 mm below the ground, stands still above it (floating) or never touches it; limbs
-  of different legs that pass through each other (capsules sized from the skin, compared with the rest pose); the
-  root bone bobbing more than 5% of its height. The report lists each foot (planted share, slide, lowest point)
-  and `bob_m`.
+  speed counts), goes more than 3 mm below y = 0, stands still above it (floating) or never touches it; limbs that
+  pass through each other (leg vs leg, tail or head vs leg: capsules around the bones find candidates, then points of
+  one limb's skin found inside the body next to the other limb's skin confirm it, with the depth); the root bone
+  bobbing more than 5% of its height. The report lists each foot (planted share, slide, lowest point) and `bob_m`.
 
 ## Commands
 ```

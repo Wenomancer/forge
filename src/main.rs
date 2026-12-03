@@ -471,6 +471,7 @@ fn run() -> Result<()> {
             build::flat_nodes(&b.root, &mut nodes);
             let contacts: Vec<usize> = nodes.iter().filter(|x| x.contact).map(|x| x.id).collect();
             let ground = rest.map(|r| r.0.y.min(0.0)).unwrap_or(0.0);
+            let ground = if ground.abs() < 0.01 { 0.0 } else { ground };
             let n = frames.clamp(1, 24);
             let mut tiles = Vec::new();
             for vname in &view_list {

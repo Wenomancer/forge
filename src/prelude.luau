@@ -1073,13 +1073,85 @@ local function pt3(v, name)
 	return { r[1], r[2], r[3] }
 end
 
-local function rel(a, b)
+-- small vector / 3x3 matrix kit (row-major m[r][c]; rotations act on column vectors)
+local function vadd(a, b)
+	return { a[1] + b[1], a[2] + b[2], a[3] + b[3] }
+end
+local function vsub(a, b)
 	return { a[1] - b[1], a[2] - b[2], a[3] - b[3] }
+end
+local function vmul(a, s)
+	return { a[1] * s, a[2] * s, a[3] * s }
+end
+local function vdot(a, b)
+	return a[1] * b[1] + a[2] * b[2] + a[3] * b[3]
+end
+local function vcross(a, b)
+	return { a[2] * b[3] - a[3] * b[2], a[3] * b[1] - a[1] * b[3], a[1] * b[2] - a[2] * b[1] }
+end
+local function vlen(a)
+	return math.sqrt(vdot(a, a))
+end
+local function vnorm(a)
+	local l = vlen(a)
+	if l < 1e-9 then
+		return { 0, 0, 0 }
+	end
+	return vmul(a, 1 / l)
+end
+local function mmul(a, b)
+	local r = {}
+	for i = 1, 3 do
+		r[i] = {}
+		for j = 1, 3 do
+			r[i][j] = a[i][1] * b[1][j] + a[i][2] * b[2][j] + a[i][3] * b[3][j]
+		end
+	end
+	return r
+end
+local function mT(m)
+	return { { m[1][1], m[2][1], m[3][1] }, { m[1][2], m[2][2], m[3][2] }, { m[1][3], m[2][3], m[3][3] } }
+end
+local function mv(m, v)
+	return {
+		m[1][1] * v[1] + m[1][2] * v[2] + m[1][3] * v[3],
+		m[2][1] * v[1] + m[2][2] * v[2] + m[2][3] * v[3],
+		m[3][1] * v[1] + m[3][2] * v[2] + m[3][3] * v[3],
+	}
+end
+local function rotx(a)
+	local c, s = math.cos(a), math.sin(a)
+	return { { 1, 0, 0 }, { 0, c, -s }, { 0, s, c } }
+end
+local function roty(a)
+	local c, s = math.cos(a), math.sin(a)
+	return { { c, 0, s }, { 0, 1, 0 }, { -s, 0, c } }
+end
+local function rotz(a)
+	local c, s = math.cos(a), math.sin(a)
+	return { { c, -s, 0 }, { s, c, 0 }, { 0, 0, 1 } }
+end
+local MI = { { 1, 0, 0 }, { 0, 1, 0 }, { 0, 0, 1 } }
+-- forge's rot = {x, y, z} degrees means Rz * Ry * Rx
+local function euler(x, y, z)
+	return mmul(rotz(math.rad(z)), mmul(roty(math.rad(y)), rotx(math.rad(x))))
+end
+local atan2 = math.atan2 or function(y, x)
+	return math.atan(y, x)
+end
+local function to_euler(m)
+	local y = math.asin(math.clamp(-m[3][1], -1, 1))
+	return { math.deg(atan2(m[3][2], m[3][3])), math.deg(y), math.deg(atan2(m[2][1], m[1][1])) }
+end
+-- rotation taking the frame (u0, n0) to (u1, n1): F1 * F0^T with columns u, n, u x n
+local function frame(u, n)
+	local w = vcross(u, n)
+	return { { u[1], n[1], w[1] }, { u[2], n[2], w[2] }, { u[3], n[3], w[3] } }
 end
 
 local function side_pts(list, sx, name)
 	if type(list) ~= "table" or #list ~= 4 then
-		fail(name .. " must be 4 points { root joint, middle joint, end joint, toe on the ground }")
+		fail(name .. " must be 4 points { root joint, middle joint, end joint, toe pads on the ground }")
 	end
 	local out = {}
 	for i = 1, 4 do
@@ -1090,20 +1162,22 @@ local function side_pts(list, sx, name)
 end
 
 -- quadruped{ hips =, spine =, chest =, neck =, head =, tail = { p1, p2, ... },
---            front = { shoulder, elbow, wrist, toe }, hind = { hip, knee, hock, toe } }
--- World positions (m) of the joints, legs given for the left side (+X) and mirrored. `toe` is the point
--- of the paw that touches the ground. Returns the root bone "hips": put it in the top group (no offset)
--- and give the body sculpt skin = "hips". Bones: hips, spine, chest, neck, head, tail1..n,
--- upperarm_L/R, forearm_L/R, paw_L/R, thigh_L/R, shin_L/R, foot_L/R; contacts contact_front_L/R, contact_hind_L/R.
+--            front = { shoulder, elbow, wrist, toe }, hind = { hip, knee, hock, toe }, blade = top of the shoulder blade }
+-- World positions (m) of the joints, legs given for the left side (+X) and mirrored. `toe` is the front-bottom of
+-- the toe pads (the paw turns about it when the heel lifts). `blade` (default: 15 cm above the shoulder) is where
+-- the shoulder blade hangs from: the blade swings the shoulder joint fore and aft and rises above the back in the
+-- stance. Returns the root bone "hips": put it in the top group (no offset) and give the body sculpt skin = "hips".
+-- Bones: hips, spine, chest, neck, head, tail1..n, scapula_L/R, upperarm_L/R, forearm_L/R, paw_L/R, thigh_L/R,
+-- shin_L/R, foot_L/R; contacts contact_front_L/R, contact_hind_L/R.
 function quadruped(p)
 	if type(p) ~= "table" then
 		error("quadruped: expected a table", 2)
 	end
 	local ok, res = pcall(function()
-		local allowed = { hips = true, spine = true, chest = true, neck = true, head = true, tail = true, front = true, hind = true }
+		local allowed = { hips = true, spine = true, chest = true, neck = true, head = true, tail = true, front = true, hind = true, blade = true }
 		for k in pairs(p) do
 			if not allowed[k] then
-				fail("unknown parameter '" .. tostring(k) .. "' (hips, spine, chest, neck, head, tail, front, hind)")
+				fail("unknown parameter '" .. tostring(k) .. "' (hips, spine, chest, neck, head, tail, front, hind, blade)")
 			end
 		end
 		local H, SP, C, N, HD = pt3(p.hips, "hips"), pt3(p.spine, "spine"), pt3(p.chest, "chest"), pt3(p.neck, "neck"), pt3(p.head, "head")
@@ -1111,16 +1185,25 @@ function quadruped(p)
 		local function leg(kind, side, sx, parent)
 			local P = side_pts(kind == "front" and p.front or p.hind, sx, kind)
 			local names = kind == "front" and { "upperarm", "forearm", "paw" } or { "thigh", "shin", "foot" }
-			local b3 = bone{ name = names[3] .. side, at = rel(P[3], P[2]), contact{ name = "contact_" .. kind .. side, at = rel(P[4], P[3]) } }
-			local b2 = bone{ name = names[2] .. side, at = rel(P[2], P[1]), b3 }
-			local b1 = bone{ name = names[1] .. side, at = rel(P[1], parent), b2 }
-			table.insert(legs, { key = kind .. side, bones = { names[1] .. side, names[2] .. side, names[3] .. side }, P = P })
-			return b1
+			local b3 = bone{ name = names[3] .. side, at = vsub(P[3], P[2]), contact{ name = "contact_" .. kind .. side, at = vsub(P[4], P[3]) } }
+			local b2 = bone{ name = names[2] .. side, at = vsub(P[2], P[1]), b3 }
+			local info = { key = kind .. side, kind = kind, sx = sx, bones = { names[1] .. side, names[2] .. side, names[3] .. side }, P = P }
+			table.insert(legs, info)
+			if kind == "front" then
+				local B = p.blade and pt3(p.blade, "blade") or { P[1][1] * sx, P[1][2] + 0.15, P[1][3] - 0.02 }
+				B = { B[1] * sx, B[2], B[3] }
+				info.B = B
+				info.parent = "scapula" .. side
+				local b1 = bone{ name = names[1] .. side, at = vsub(P[1], B), b2 }
+				return bone{ name = "scapula" .. side, at = vsub(B, parent), b1 }
+			end
+			info.parent = "hips"
+			return bone{ name = names[1] .. side, at = vsub(P[1], parent), b2 }
 		end
-		local head = bone{ name = "head", at = rel(HD, N) }
-		local neck = bone{ name = "neck", at = rel(N, C), head }
-		local chest = bone{ name = "chest", at = rel(C, SP), neck, leg("front", "_L", 1, C), leg("front", "_R", -1, C) }
-		local spine = bone{ name = "spine", at = rel(SP, H), chest }
+		local head = bone{ name = "head", at = vsub(HD, N) }
+		local neck = bone{ name = "neck", at = vsub(N, C), head }
+		local chest = bone{ name = "chest", at = vsub(C, SP), neck, leg("front", "_L", 1, C), leg("front", "_R", -1, C) }
+		local spine = bone{ name = "spine", at = vsub(SP, H), chest }
 		local kids = { spine, leg("hind", "_L", 1, H), leg("hind", "_R", -1, H) }
 		local tails = {}
 		if p.tail ~= nil then
@@ -1134,7 +1217,7 @@ function quadruped(p)
 			local node = nil
 			for i = #pts, 1, -1 do
 				local parent = (i == 1) and H or pts[i - 1]
-				local args = { name = "tail" .. i, at = rel(pts[i], parent) }
+				local args = { name = "tail" .. i, at = vsub(pts[i], parent) }
 				if node then
 					args[1] = node
 				end
@@ -1146,7 +1229,7 @@ function quadruped(p)
 		kids.name = "hips"
 		kids.at = H
 		local root = bone(kids)
-		RIGS[root] = { hips = H, legs = legs, tail = tails }
+		RIGS[root] = { H = H, SP = SP, C = C, N = N, HD = HD, legs = legs, tail = tails }
 		return root
 	end)
 	if not ok then
@@ -1155,42 +1238,52 @@ function quadruped(p)
 	return res
 end
 
-local atan2 = math.atan2 or function(y, x)
-	return math.atan(y, x)
+local function smooth(x)
+	x = math.clamp(x, 0, 1)
+	return x * x * (3 - 2 * x)
 end
 
-local function wrap(a)
-	while a > math.pi do
-		a = a - 2 * math.pi
-	end
-	while a < -math.pi do
-		a = a + 2 * math.pi
-	end
-	return a
-end
-
--- walk{ rig = <quadruped root>, name = "walk", length = 1.2, stride = 0.35, lift = 0.07, duty = 0.62, bob = 0.012,
---       center = 0.5, roll = 20, curl = { front = 60, hind = 35 }, nod = 2, sway = 6,
---       phase = { hind_L = 0, front_L = 0.25, hind_R = 0.5, front_R = 0.75 } }
--- An in-place walk cycle: each paw is planted for `duty` of the cycle and slides back `stride` metres
--- under the body, then swings forward lifted `lift` m. Legs follow by two-bone IK in the side plane with
--- the paw level. Near the end of the stance the heel lifts by `roll` degrees (the paw turns about its toe,
--- so the toe stays put), and in the swing the paw folds by `curl` degrees (toes trailing) and opens again
--- before it lands; `roll`/`curl` are a number or { front =, hind = }. When a leg cannot reach, the heel
--- lifts further.
--- `center` places the stance: 0 = around the paw's rest position, 1 = paw centred under the shoulder/hip.
--- `phase` = when each paw touches down (fraction of the cycle); the default is a lateral-sequence walk.
--- The clip's `speed` is the ground speed the game should move the animal at.
+-- walk{ rig = <quadruped root>, name = "walk", length = 1.2, stride = 0.45, duty = 0.62, center = 0.5,
+--       lift = { front = 0.11, hind = 0.08 }, track =, roll = { front = 35, hind = 35 }, curl = { front = 95, hind = 45 },
+--       bob = 0.012, body_roll = 3, yaw = 3, shift = 0.012, blade = 0.03, blade_swing = 10,
+--       head = 0, nod = 4, tail = { sway = 18, lag = 0.1, bounce = 3 }, phase = { hind_L = 0, front_L = 0.25, ... } }
+-- An in-place walk cycle. Each paw is planted for `duty` of the cycle and slides back `stride` m under the body
+-- (`center`: 0 = around the rest paw, 1 = under the shoulder/hip, then moved `offset` m forward; `track` = the
+-- paws' distance from the middle, default as modelled). Near the end of the stance the heel lifts by `roll`° about the toe pads (the toe stays put).
+-- In the swing the wrist/hock rises `lift` m on a quick-up, long-reach path, the paw folds by `curl`° about it
+-- (toes trailing) and opens again before it lands. Legs follow by two-bone IK in 3D.
+-- The body: withers and hips each rise `bob` m as their legs pass under them (so the back pitches), it rolls
+-- `body_roll`° towards the swinging legs, bends `yaw`° and shifts `shift` m over the supporting side; the chest
+-- sinks `blade` m between the shoulder blades while the stance blade holds the shoulder up (so its top stands out
+-- above the back), and each blade swings `blade_swing`° with its leg. `head` lowers the head (deg), `nod` dips it
+-- after each front footfall, the tail swings with increasing lag towards the tip. Numbers per leg can be
+-- { front =, hind = }. `phase` = touch-down time of each paw (fraction of the cycle); the default is a lateral-sequence
+-- walk. The clip's `speed` is the ground speed the game should move the animal at.
 function walk(p)
 	if type(p) ~= "table" then
 		error("walk: expected a table", 2)
 	end
 	local ok, res = pcall(function()
-		local allowed = { rig = true, name = true, length = true, stride = true, lift = true, duty = true, bob = true, nod = true, sway = true, phase = true, fps = true, center = true, roll = true, curl = true }
+		local KEYS = { "rig", "name", "length", "stride", "lift", "duty", "bob", "nod", "phase", "fps", "center", "roll", "curl",
+			"track", "body_roll", "yaw", "shift", "blade", "blade_swing", "head", "tail", "offset" }
+		local allowed = {}
+		for _, k in ipairs(KEYS) do
+			allowed[k] = true
+		end
 		for k in pairs(p) do
 			if not allowed[k] then
-				fail("unknown parameter '" .. tostring(k) .. "' (rig, name, length, stride, lift, duty, bob, center, roll, curl, nod, sway, phase, fps)")
+				fail("unknown parameter '" .. tostring(k) .. "' (" .. table.concat(KEYS, ", ") .. ")")
 			end
+		end
+		local info = RIGS[p.rig]
+		if info == nil then
+			fail("'rig' must be the bone returned by quadruped{}")
+		end
+		local T = num(p.length, 1.2, "length", 0.05)
+		local stride = num(p.stride, 0.35, "stride", 0)
+		local duty = num(p.duty, 0.62, "duty", 0.05)
+		if duty >= 0.95 then
+			fail("duty must be below 0.95 (time a paw is planted, as a fraction of the cycle)")
 		end
 		local function per_leg(v, df, dh, name)
 			if v == nil then
@@ -1200,27 +1293,35 @@ function walk(p)
 				return { front = v, hind = v }
 			end
 			if type(v) ~= "table" then
-				fail(name .. " must be a number (degrees) or { front =, hind = }")
+				fail(name .. " must be a number or { front =, hind = }")
 			end
 			return { front = num(v.front, df, name .. ".front"), hind = num(v.hind, dh, name .. ".hind") }
 		end
-		local roll = per_leg(p.roll, 20, 20, "roll")
-		local curl = per_leg(p.curl, 60, 35, "curl")
-		local info = RIGS[p.rig]
-		if info == nil then
-			fail("'rig' must be the bone returned by quadruped{}")
+		local lift = per_leg(p.lift, 0.11, 0.08, "lift")
+		local center = per_leg(p.center, 0.5, 0.5, "center")
+		local offset = per_leg(p.offset, 0, 0, "offset")
+		local roll = per_leg(p.roll, 35, 35, "roll")
+		local curl = per_leg(p.curl, 95, 45, "curl")
+		local trackd = {}
+		for _, leg in ipairs(info.legs) do
+			trackd[leg.kind] = math.abs(leg.P[4][1])
 		end
-		local T = num(p.length, 1.2, "length", 0.05)
-		local stride = num(p.stride, 0.35, "stride", 0)
-		local center = num(p.center, 0.5, "center", 0)
-		local lift = num(p.lift, 0.07, "lift", 0)
-		local duty = num(p.duty, 0.62, "duty", 0.05)
-		if duty >= 0.95 then
-			fail("duty must be below 0.95 (time a paw is planted, as a fraction of the cycle)")
-		end
+		local track = per_leg(p.track, trackd.front, trackd.hind, "track")
 		local bob = num(p.bob, 0.012, "bob", 0)
-		local nod = num(p.nod, 2, "nod")
-		local sway = num(p.sway, 6, "sway")
+		local broll = math.rad(num(p.body_roll, 3, "body_roll"))
+		local yaw = math.rad(num(p.yaw, 3, "yaw"))
+		local shift = num(p.shift, 0.012, "shift")
+		local blade = num(p.blade, 0.03, "blade")
+		local bswing = num(p.blade_swing, 10, "blade_swing")
+		local headlow = num(p.head, 0, "head")
+		local nod = num(p.nod, 4, "nod")
+		local tp = p.tail or {}
+		if type(tp) ~= "table" then
+			fail("tail must be { sway =, lag =, bounce = }")
+		end
+		local tsway = num(tp.sway, 18, "tail.sway")
+		local tlag = num(tp.lag, 0.1, "tail.lag")
+		local tbounce = num(tp.bounce, 3, "tail.bounce")
 		local phase = { hind_L = 0, front_L = 0.25, hind_R = 0.5, front_R = 0.75 }
 		if p.phase ~= nil then
 			for k, v in pairs(p.phase) do
@@ -1230,43 +1331,71 @@ function walk(p)
 				phase[k] = num(v, nil, "phase." .. k)
 			end
 		end
-		local function bobv(t)
-			return -bob * math.cos(4 * math.pi * t / T)
+		local H, SP, C = info.H, info.SP, info.C
+		local TWO_PI = 2 * math.pi
+		local function cyc(t, ph)
+			return t / T - ph
 		end
-		local cache = {}
-		-- returns the three bone angles (deg) and how far the end joint misses its target (m)
-		local function solve_with(leg, t, strd)
-			local P1, P2, P3, P4 = leg.P[1], leg.P[2], leg.P[3], leg.P[4]
-			-- stance centre: between the rest paw (0) and the point under the shoulder/hip (1)
-			local cz = P4[3] + center * (P1[3] - P4[3])
-			local u = (t / T - phase[leg.key]) % 1
-			local kind = string.sub(leg.key, 1, 5) == "front" and "front" or "hind"
-			local ro, cu = math.rad(roll[kind]), math.rad(curl[kind])
-			local ty, tz, plan
-			if u < duty then
-				tz = cz + strd * (0.5 - u / duty)
-				ty = P4[2]
-				local q = math.clamp((u / duty - 0.7) / 0.3, 0, 1)
-				plan = ro * q * q * (3 - 2 * q)
-			else
-				local s = (u - duty) / (1 - duty)
-				tz = cz - strd * 0.5 + strd * s * s * (3 - 2 * s)
-				ty = P4[2] + lift * math.sin(math.pi * s)
-				plan = cu * math.sin(math.pi * s ^ 0.6) + ro * (1 - s) ^ 2
+
+		-- per-leg rest data
+		for _, leg in ipairs(info.legs) do
+			local P = leg.P
+			leg.l1 = vlen(vsub(P[2], P[1]))
+			leg.l2 = vlen(vsub(P[3], P[2]))
+			leg.v = vsub(P[3], P[4]) -- toe pads -> end joint
+			local a0 = vnorm(vsub(P[3], P[1]))
+			local e0 = vsub(P[2], P[1])
+			leg.pole0 = vnorm(vsub(e0, vmul(a0, vdot(e0, a0))))
+			leg.n0 = vnorm(vcross(a0, leg.pole0))
+			leg.u10 = vnorm(vsub(P[2], P[1]))
+			leg.u20 = vnorm(vsub(P[3], P[2]))
+			leg.cz = P[4][3] + center[leg.kind] * (P[1][3] - P[4][3]) + offset[leg.kind]
+			leg.tx = leg.sx * track[leg.kind]
+		end
+
+		-- the body (world rotation + position of hips, spine, chest), before the legs
+		local function body(t)
+			local bh = bob * math.cos(2 * TWO_PI * cyc(t, phase.hind_L + duty / 2))
+			local bf = bob * math.cos(2 * TWO_PI * cyc(t, phase.front_L + duty / 2))
+			local Lc = math.max(0.05, C[3] - H[3])
+			local pitch = -math.atan((bf - bh) / Lc)
+			local swing_h = math.cos(TWO_PI * cyc(t, phase.hind_L + (1 + duty) / 2)) -- +1 while the left hind swings
+			local swing_f = math.cos(TWO_PI * cyc(t, phase.front_L + (1 + duty) / 2))
+			local roll_h = -broll * swing_h
+			local roll_f = -broll * swing_f
+			local yaw_h = yaw * math.sin(TWO_PI * cyc(t, phase.hind_L))
+			local hp = { H[1] - shift * swing_h, H[2] + bh, H[3] }
+			local hl = { math.deg(pitch), math.deg(yaw_h), math.deg(roll_h) }
+			local Rh = euler(hl[1], hl[2], hl[3])
+			local sl = { 0, -math.deg(yaw_h), 0 }
+			local Rs = mmul(Rh, euler(sl[1], sl[2], sl[3]))
+			local sp = vadd(hp, mv(Rh, vsub(SP, H)))
+			local cl = { 0, -math.deg(yaw_h), math.deg(roll_f - roll_h) }
+			local Rc = mmul(Rs, euler(cl[1], cl[2], cl[3]))
+			-- the chest sinks between the shoulder blades by the stance blade's rise, so the shoulder joint never
+			-- climbs above its rest height (the blade top stands out above the back instead)
+			local dip = 0
+			for _, k in ipairs({ "front_L", "front_R" }) do
+				local u = cyc(t, phase[k]) % 1
+				if u < duty then
+					dip = math.max(dip, blade * math.sin(math.pi * u / duty))
+				end
 			end
-			local Sy, Sz = P1[2] + bobv(t), P1[3]
-			local l1 = math.sqrt((P2[2] - P1[2]) ^ 2 + (P2[3] - P1[3]) ^ 2)
-			local l2 = math.sqrt((P3[2] - P2[2]) ^ 2 + (P3[3] - P2[3]) ^ 2)
-			local reach = (l1 + l2) * 0.9995
-			-- end joint = toe + (rest toe->joint vector) turned by tilt; tilt 0 keeps the paw level
-			local vy, vz = P3[2] - P4[2], P3[3] - P4[3]
+			local cpos = vsub(vsub(C, SP), { 0, dip, 0 })
+			local cp = vadd(sp, mv(Rs, cpos))
+			return { hp = hp, hl = hl, Rh = Rh, sl = sl, cl = cl, Rc = Rc, cp = cp, cpos = cpos, yaw_h = yaw_h }
+		end
+
+		-- the toe pads in the stance: planted, moving back; tilt = heel roll about the toe
+		local function stance(leg, u, S)
+			local toe = { leg.tx, leg.P[4][2], leg.cz + stride * (0.5 - u / duty) }
+			local plan = math.rad(roll[leg.kind]) * smooth((u / duty - 0.6) / 0.4)
+			local reach = (leg.l1 + leg.l2) * 0.9995
 			local function joint(th)
-				local c, s = math.cos(th), math.sin(th)
-				return ty + vy * c - vz * s, tz + vy * s + vz * c
+				return vadd(toe, mv(rotx(th), leg.v))
 			end
 			local function far(th)
-				local y, z = joint(th)
-				return math.sqrt((y - Sy) ^ 2 + (z - Sz) ^ 2)
+				return vlen(vsub(joint(th), S))
 			end
 			local tilt = plan
 			if far(plan) > reach then
@@ -1282,91 +1411,221 @@ function walk(p)
 				if best then
 					tilt = best
 				else
-					local m, mv = plan, far(plan)
+					local m, mvv = plan, far(plan)
 					for k = -80, 80 do
-						local v = far(plan + math.rad(k))
-						if v < mv then
-							m, mv = plan + math.rad(k), v
+						local d = far(plan + math.rad(k))
+						if d < mvv then
+							m, mvv = plan + math.rad(k), d
 						end
 					end
 					tilt = m
 				end
 			end
-			local Wy, Wz = joint(tilt)
-			local dy, dz = Wy - Sy, Wz - Sz
-			local miss = math.max(0, math.sqrt(dy * dy + dz * dz) - reach)
-			local d = math.clamp(math.sqrt(dy * dy + dz * dz), math.abs(l1 - l2) + 1e-4, reach)
-			local A = math.acos(math.clamp((l1 * l1 + d * d - l2 * l2) / (2 * l1 * d), -1, 1))
-			local cr = (P3[2] - P1[2]) * (P2[3] - P1[3]) - (P3[3] - P1[3]) * (P2[2] - P1[2])
-			local aE = atan2(dz, dy) + ((cr >= 0) and A or -A)
-			local Ey, Ez = Sy + l1 * math.cos(aE), Sz + l1 * math.sin(aE)
-			local phi1 = wrap(aE - atan2(P2[3] - P1[3], P2[2] - P1[2]))
-			local phi2 = wrap(atan2(Wz - Ez, Wy - Ey) - atan2(P3[3] - P2[3], P3[2] - P2[2]) - phi1)
-			return { math.deg(phi1), math.deg(phi2), math.deg(tilt - (phi1 + phi2)) }, miss
+			return joint(tilt), tilt, toe, math.max(0, far(tilt) - reach)
 		end
-		-- the stride must be reachable by every leg over the whole cycle
-		local function worst_miss(strd)
-			local w, wl = 0, nil
+
+		-- the leg's root joint (shoulder / hip) in the world, its parent's rotation, and the shoulder blade's
+		-- local transform (front legs)
+		local function root(leg, t, b)
+			b = b or body(t)
+			local u = cyc(t, phase[leg.key]) % 1
+			if leg.kind ~= "front" then
+				return vadd(b.hp, mv(b.Rh, vsub(leg.P[1], H))), b.Rh, nil
+			end
+			local dy = u < duty and blade * math.sin(math.pi * u / duty) or 0
+			local toe_z
+			if u < duty then
+				toe_z = leg.cz + stride * (0.5 - u / duty)
+			else
+				toe_z = leg.cz + stride * (smooth((u - duty) / (1 - duty)) - 0.5)
+			end
+			local th = -bswing * (toe_z - leg.cz) / math.max(stride * 0.5, 1e-3)
+			local bl = vadd(vsub(leg.B, C), { 0, dy, 0 })
+			local Rsc = mmul(b.Rc, rotx(math.rad(th)))
+			local bp = vadd(b.cp, mv(b.Rc, bl))
+			return vadd(bp, mv(Rsc, vsub(leg.P[1], leg.B))), Rsc, { pos = bl, rot = { th, 0, 0 } }
+		end
+
+		-- two-bone IK in the plane of the root, the target and the rest bend direction: world rotations of the
+		-- upper and lower bone (rest orientation = identity)
+		local function ik(leg, S, Rp, W)
+			local d = vsub(W, S)
+			local a = vnorm(d)
+			local pole = mv(Rp, leg.pole0)
+			local pp = vnorm(vsub(pole, vmul(a, vdot(pole, a))))
+			local l1, l2 = leg.l1, leg.l2
+			local dd = math.clamp(vlen(d), math.abs(l1 - l2) + 1e-4, (l1 + l2) * 0.9995)
+			local cA = math.clamp((l1 * l1 + dd * dd - l2 * l2) / (2 * l1 * dd), -1, 1)
+			local sA = math.sqrt(1 - cA * cA)
+			local E = vadd(S, vmul(vadd(vmul(a, cA), vmul(pp, sA)), l1))
+			local Wr = vadd(S, vmul(a, dd))
+			local nn = vnorm(vcross(a, pp))
+			local R1 = mmul(frame(vnorm(vsub(E, S)), nn), mT(frame(leg.u10, leg.n0)))
+			local R2 = mmul(frame(vnorm(vsub(Wr, E)), nn), mT(frame(leg.u20, leg.n0)))
+			return R1, R2
+		end
+		-- where the chain actually ends (the target, pulled in if it is out of reach)
+		local function ik_end(leg, S, W)
+			local d = vsub(W, S)
+			local dd = math.clamp(vlen(d), math.abs(leg.l1 - leg.l2) + 1e-4, (leg.l1 + leg.l2) * 0.9995)
+			return vadd(S, vmul(vnorm(d), dd))
+		end
+		-- a planted leg: end joint from the toe pads and the heel roll, then IK
+		local function stance_solve(leg, u, S, Rp)
+			local W, tilt, _, miss = stance(leg, u, S)
+			local R1, R2 = ik(leg, S, Rp, W)
+			return W, R1, R2, rotx(tilt), miss
+		end
+
+		local POSE = {}
+		local function pose(t)
+			local key = string.format("%.6f", t)
+			if POSE[key] then
+				return POSE[key]
+			end
+			local b = body(t)
+			local out = { hips = { pos = b.hp, rot = b.hl }, spine = { rot = b.sl }, chest = { pos = b.cpos, rot = b.cl }, miss = 0 }
 			for _, leg in ipairs(info.legs) do
-				for k = 0, 59 do
-					local _, m = solve_with(leg, T * k / 60, strd)
-					if m > w then
-						w, wl = m, leg.key
+				local u = cyc(t, phase[leg.key]) % 1
+				-- shoulder blade (front legs): rises in the stance, swings with the paw
+				local S, Rp, scap = root(leg, t, b)
+				if scap then
+					out[leg.parent] = scap
+				end
+				local W, R1, R2, R3
+				if u < duty then
+					local miss
+					W, R1, R2, R3, miss = stance_solve(leg, u, S, Rp)
+					out.miss = math.max(out.miss, miss)
+				else
+					-- swing: the end joint travels from lift-off to touch-down on a quick-up, long-reach path, and the
+					-- paw flexes against the forearm / shin (toes trailing) then opens to its touch-down angle
+					local s = (u - duty) / (1 - duty)
+					local t0 = t - s * (1 - duty) * T
+					local t1 = t0 + (1 - duty) * T
+					local S0, Rp0 = root(leg, t0 - 1e-6 * T)
+					local S1, Rp1 = root(leg, t1)
+					local J0, _, R20, R30 = stance_solve(leg, duty - 1e-6, S0, Rp0)
+					local J1, _, R21, R31 = stance_solve(leg, 0, S1, Rp1)
+					local q0, q1 = to_euler(mmul(mT(R20), R30)), to_euler(mmul(mT(R21), R31))
+					-- up first (the joint rises behind the body while the paw folds), then forward with a slight
+					-- overshoot, then down onto the landing spot
+					local pr = smooth((s - 0.1) / 0.75)
+					pr = pr + 0.04 * math.sin(math.pi * math.clamp((s - 0.55) / 0.45, 0, 1))
+					W = {
+						J0[1] + (J1[1] - J0[1]) * pr + leg.sx * 0.02 * math.sin(math.pi * s),
+						J0[2] + (J1[2] - J0[2]) * smooth(s) + lift[leg.kind] * math.sin(math.pi * s ^ 0.6),
+						J0[3] + (J1[3] - J0[3]) * pr,
+					}
+					local flex = curl[leg.kind]
+					local fx
+					if s < 0.35 then
+						fx = q0[1] + (flex - q0[1]) * smooth(s / 0.35)
+					elseif s < 0.8 then
+						fx = flex + (q1[1] - flex) * smooth((s - 0.35) / 0.45)
+					else
+						fx = q1[1]
+					end
+					local local3 = euler(fx, q0[2] + (q1[2] - q0[2]) * s, q0[3] + (q1[3] - q0[3]) * s)
+					-- keep the dangling toes off the ground: raise the joint and solve again
+					for _ = 1, 3 do
+						R1, R2 = ik(leg, S, Rp, W)
+						R3 = mmul(R2, local3)
+						local toe = vadd(ik_end(leg, S, W), mv(R3, vsub(leg.P[4], leg.P[3])))
+						if toe[2] >= 0.012 then
+							break
+						end
+						W[2] = W[2] + 0.012 - toe[2]
+					end
+				end
+				out[leg.bones[1]] = { rot = to_euler(mmul(mT(Rp), R1)) }
+				out[leg.bones[2]] = { rot = to_euler(mmul(mT(R1), R2)) }
+				out[leg.bones[3]] = { rot = to_euler(mmul(mT(R2), R3)) }
+			end
+			-- neck: lowered head, nod after each front footfall, steadied against the body's yaw
+			out.neck = { rot = { headlow + nod * math.cos(2 * TWO_PI * cyc(t, phase.front_L + 0.05)), math.deg(b.yaw_h) * 0.7, 0 } }
+			-- tail: swing increasing towards the tip, each segment lagging the one before
+			local n = #info.tail
+			local wsum = 0
+			for i = 1, n do
+				wsum = wsum + (1 + i)
+			end
+			for i, name in ipairs(info.tail) do
+				local w = (1 + i) / math.max(wsum, 1)
+				out[name] = { rot = {
+					tbounce * w * n / 2 * math.sin(2 * TWO_PI * (cyc(t, phase.hind_L + duty / 2) - tlag * i)),
+					tsway * w * math.sin(TWO_PI * (cyc(t, phase.hind_L) - tlag * i)),
+					0,
+				} }
+			end
+			POSE[key] = out
+			return out
+		end
+
+		-- the stride must be reachable while the paws are planted
+		local function worst(strd)
+			local keep = stride
+			stride = strd
+			POSE = {}
+			local w, wl = 0, nil
+			for k = 0, 59 do
+				local t = T * k / 60
+				local b = body(t)
+				for _, leg in ipairs(info.legs) do
+					local u = cyc(t, phase[leg.key]) % 1
+					if u < duty then
+						local _, _, _, m = stance(leg, u, (root(leg, t, b)))
+						if m > w then
+							w, wl = m, leg.key
+						end
 					end
 				end
 			end
+			stride = keep
+			POSE = {}
 			return w, wl
 		end
-		local miss, bad = worst_miss(stride)
+		local miss, bad = worst(stride)
 		if miss > 0.001 then
 			local lo, hi = 0, stride
 			for _ = 1, 20 do
 				local mid = (lo + hi) / 2
-				if worst_miss(mid) > 0.001 then
+				if worst(mid) > 0.001 then
 					hi = mid
 				else
 					lo = mid
 				end
 			end
 			fail(string.format(
-				"stride %.3f is too long: leg '%s' misses its paw target by %.3f m even with the heel lifted. "
-					.. "Use stride <= %.2f, a larger center (stance under the hip/shoulder), less bob, or longer legs.",
+				"stride %.3f is too long: leg '%s' misses its planted paw by %.3f m even with the heel lifted. "
+					.. "Use stride <= %.2f, a larger center (stance under the hip/shoulder), less bob or blade, or longer legs.",
 				stride, bad, miss, math.floor(lo * 100) / 100
 			))
 		end
-		local function solve(leg, t)
-			local key = leg.key .. string.format("%.6f", t)
-			if cache[key] == nil then
-				cache[key] = (solve_with(leg, t, stride))
-			end
-			return cache[key]
-		end
-		local H = info.hips
+
 		local spec = { name = p.name or "walk", length = T, loop = true, speed = { 0, 0, stride / (duty * T) } }
 		if p.fps ~= nil then
 			spec.fps = p.fps
 		end
-		table.insert(spec, { node = "hips", pos = function(t)
-			return { H[1], H[2] + bobv(t), H[3] }
-		end })
+		local function track_of(name, path)
+			return function(t)
+				return pose(t)[name][path]
+			end
+		end
+		table.insert(spec, { node = "hips", pos = track_of("hips", "pos"), rot = track_of("hips", "rot") })
+		table.insert(spec, { node = "spine", rot = track_of("spine", "rot") })
+		table.insert(spec, { node = "chest", pos = track_of("chest", "pos"), rot = track_of("chest", "rot") })
 		for _, leg in ipairs(info.legs) do
+			if leg.kind == "front" then
+				table.insert(spec, { node = leg.parent, pos = track_of(leg.parent, "pos"), rot = track_of(leg.parent, "rot") })
+			end
 			for k = 1, 3 do
-				table.insert(spec, { node = leg.bones[k], rot = function(t)
-					return { solve(leg, t)[k], 0, 0 }
-				end })
+				table.insert(spec, { node = leg.bones[k], rot = track_of(leg.bones[k], "rot") })
 			end
 		end
-		if nod ~= 0 then
-			table.insert(spec, { node = "neck", rot = function(t)
-				return { nod * math.sin(4 * math.pi * t / T + 0.6), 0, 0 }
-			end })
-		end
-		if sway ~= 0 then
-			for i, name in ipairs(info.tail) do
-				table.insert(spec, { node = name, rot = function(t)
-					return { 0, sway * math.sin(2 * math.pi * t / T - 0.7 * i), 0 }
-				end })
-			end
+		table.insert(spec, { node = "neck", rot = track_of("neck", "rot") })
+		for _, name in ipairs(info.tail) do
+			table.insert(spec, { node = name, rot = track_of(name, "rot") })
 		end
 		clip(spec)
 		return nil
