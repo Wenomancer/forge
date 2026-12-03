@@ -160,3 +160,39 @@
       - Sıfırdan büyük model yok: darboğaz para değil, temiz veri. Ayrıca ücretsiz TRELLIS.2'yi $10 bine geçemeyiz.
       - Para mantıklı yere gidecekse: TRELLIS.2 ince ayarı ($15–35) + melez yol. Üretici kaba bir 3D taslak çıkarır, forge ailesinin ayarlarını 3D'den 3D'ye bu taslağa uydururuz. Sonuç: düzenlenebilir, iskeletli, kontrol edilmiş asset.
       - Önce yerel işler ($0): dört yetenek + uydurma döngüsü. Sonra ilk ücretli deney, sahibin bütçe onayıyla.
+- 2026-12-03 öğleden sonra (sahip: "önce parasız, kendi küçük ML'imizi bilgisayarda eğitelim"; "eğitim verisi için ücretsiz kaynakları da araştıralım"):
+  - **Ortam:** izole venv `~/desktop_local/TheDream/forge-ml/.venv`. Python 3.12, torch 2.15, torchvision 0.29, transformers 5.25. Sürümler `ml/requirements.lock`'ta. HF telemetrisi kapalı. Global anaconda'ya dokunulmadı; scipy'si boş, torchvision'ı bozuk. Veri ve modeller repo dışında, `forge-ml/` altında.
+  - **Kesme (`ml/segment.py`):** DeepLabV3 kaba yeri bulur, SAM 2.1 tiny (Apache-2.0) temiz keser.
+    - **Hata:** maske `--flip` ile aynalanıp kaydediliyordu ve okurken bir kez daha aynalanıyordu. Bu yüzden ilk c2 uydurması geçersiz.
+    - **Düzeltme:** maske artık fotoğrafın kendi yönünde saklanıyor.
+  - **Uydurma (`ml/fit.py`, `ml/compare.py`):**
+    - Yöntem: CMA-ES, 11 ayar + yürüyüş anı (genişlik sabit). Puan: siluet IoU + DINOv2 + Lab renk ızgarası. Değerlendirme başına ~0,9 s.
+    - `forge batch --clip walk` her işi kendi anında pozluyor. Aslana `head_low` ayarı eklendi.
+    - c0'da ilk koşu (eski maske, 60 nesil, 10,5 dk): siluet örtüşmesi %61 → %69.
+    - **Sınıra dayanan ayarlar:** head_low, head_pitch, fur_light, belly_light. Aile bu aslanı ifade edemiyor; eksik ayarlar bacak kalınlığı, göğse inen yele hacmi ve gövde derinliği.
+  - **Veri (`ml/gen_data.py`):**
+    - 2.000 rastgele aslan × 3 yan kamera (eğim 5/12/20) = 6.000 resim, taslak kalitede.
+    - 20,5 dk sürdü, 122 MB, hata 0.
+  - **Model (`ml/train.py`):**
+    - Mimari: dondurulmuş DINOv2 özellikleri + yumuşak siluet + renk ızgarası → küçük MLP. Eğitim ~1 dk.
+    - Eğitimde görülmemiş 600 resimde:
+      - Renk, kafa ve yele ayarlarında aralığın %3–5'i kadar hata (R² 0,95–0,97).
+      - Kamera eğimi ±0,9°, yürüyüş anı ±%0,6.
+      - Boy, uzunluk ve genişlik zayıf (R² 0,5–0,65): yandan çerçevelenmiş tek resimde mutlak ölçek yok.
+    - **Hata:** hiç değişmeyen girdileri 1e-6'ya bölmek tahmini patlatıyordu (c2'de tüm ayarlar sınırdaydı). Düzeltildi.
+  - **Gerçek fotoğraflar (temiz maskeyle siluet örtüşmesi):**
+
+    | Fotoğraf | Varsayılan | Ağın tahmini (anlık) | Tahmin + 25 nesil (~2,5 dk) |
+    |---|---|---|---|
+    | c0 | %62 | %69 | %71 |
+    | c2 | %66 | %67 | %68 |
+
+    - Ağ c0'nun kamera eğimini 19,8° buldu; elle tahmin 20°'ydi.
+    - **Sonuç:** ağ eski 10 dakikalık aramanın işini anında yapıyor. Arama ~%70'te tıkanıyor; darboğaz artık ML değil, ailenin ifade gücü (ince bacak, tutamlı yele, çizgi film yüz).
+  - **Ücretsiz veri kaynakları araştırması:** `05 Eğitim Verisi Kaynakları.md`.
+    - Open Images V7'de aslan, kaplan, leopar, çita, jaguar ve vaşak maskeli.
+    - Tür ve kemik ölçüsü tabloları CC0.
+    - Dört ayaklı mocap'te temiz kaynak yok.
+  - **Görseller (repo dışı):**
+    - `forge-ml/runs/c0_init/compare.png`, `forge-ml/runs/c2_init/compare.png`
+    - `forge-ml/models/lion_v1/sheet.png`

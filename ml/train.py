@@ -122,8 +122,11 @@ def main():
     ids = sorted({j["id"] for j in labels})
     val_ids = set(rng.permutation(ids)[: int(len(ids) * a.val)])
     va = np.array([j["id"] in val_ids for j, _ in rows])
-    mu, sd = X[~va].mean(0), X[~va].std(0) + 1e-6
-    Xn = ((X - mu) / sd).astype(np.float32)
+    # inputs that hardly vary in training (silhouette cells that are always empty, ...) are not scaled up:
+    # dividing by a tiny spread turns any difference in a photo into a huge number
+    mu, sd = X[~va].mean(0), X[~va].std(0)
+    sd = np.where(sd < 1e-3, 1.0, sd)
+    Xn = np.clip((X - mu) / sd, -6, 6).astype(np.float32)
     xt, yt = torch.tensor(Xn[~va]), torch.tensor(Y[~va])
     xv, yv = torch.tensor(Xn[va]), torch.tensor(Y[va])
 
@@ -165,7 +168,7 @@ def main():
     k = len(names)
     ph_err = np.abs(((np.arctan2(pv[:, k], pv[:, k + 1]) - np.arctan2(yvn[:, k], yvn[:, k + 1])) / (2 * math.pi) + 0.5) % 1 - 0.5)
     report["phase"] = {"mae_cycles": round(float(ph_err.mean()), 3)}
-    report["pitch"] = {"mae_deg": round(float(np.abs(pv[:, k + 2] - yvn[:, k + 2]).mean() * PITCH_MAX), 1)}
+    report["pitch"] = {"mae_deg": round(float(np.abs(np.clip(pv[:, k + 2], 0, 1) - yvn[:, k + 2]).mean() * PITCH_MAX), 1)}
     torch.save({"state": net.state_dict(), "mu": mu, "sd": sd, "names": names, "lo": lo, "hi": hi,
                 "d_in": X.shape[1], "d_out": Y.shape[1]}, out / "head.pt")
 
@@ -173,7 +176,7 @@ def main():
     preds = {}
     for spec in a.photo:
         rgb, mask = load_photo(spec)
-        x = torch.tensor(((featurise(feats, [(rgb, mask)]) - mu) / sd).astype(np.float32))
+        x = torch.tensor(np.clip((featurise(feats, [(rgb, mask)]) - mu) / sd, -6, 6).astype(np.float32))
         with torch.no_grad():
             p, ph, pitch = decode(net(x).numpy()[0], names, lo, hi)
         preds[Path(spec.split(":")[0]).stem] = {"params": p, "phase": round(ph, 4), "pitch": round(pitch, 1)}

@@ -35,3 +35,10 @@
   - Ölçüler ve kurallar bir kez araştırılır. Kaynağıyla birlikte ailenin bilgi dosyasına yazılır ve üreticiye girer. Kütüphanede olmayan bir şey bir kez eklenir, sonra kalıcı olur.
   - Kullanıcı dışarıdan model ekleyip düzenleyebilir, ama bu ikincil yol.
   - Neden: aslan v6 → v8 elle ~40 dk sürdü ve kalite iki eleştiride de "arka plan hayvanı kabul edilir"de kaldı. Sahip yarım saati çok uzun buldu; hedef dakikalar.
+
+- 2026-12-03 — **Sahibin kararı: önce parasız; kendi küçük ML'imiz bilgisayarda eğitilir.** Mac (M2 Pro, MPS) kullanılıyor. Windows'taki RTX 3050 için masaüstü mü dizüstü mü ve kaç GB VRAM olduğu sahipten bekleniyor. Bulut GPU yok.
+- 2026-12-03 — ML ortamı izole ve silinebilir: `forge-ml/.venv`, sürümler kilitli, telemetri kapalı. Veri, model ve koşular repo dışında. Kullanılan modeller yalnız ticari serbest lisanslı: DINOv2 ve SAM 2 (Apache-2.0), DeepLabV3 (BSD).
+- 2026-12-03 — Eğitim verisi yalnız ticari serbest lisanslardan (CC0, CC-BY + atıf listesi). NC, "yalnız araştırma" ya da ML eğitimini yasaklayan kaynaklar (Mixamo, Poly Pizza, SMPL/SMAL, AMASS) kullanılmaz. Her gerçek resmin lisansı, sahibi ve URL'si saklanır.
+- 2026-12-03 — Maske fotoğrafın kendi yönünde saklanır; aynalama yalnız okurken (`--flip`/`:flip`) yapılır. İki kez aynalamak c2'yi bozmuştu.
+- 2026-12-03 — Tek yan görüntüden mutlak ölçek çıkmaz. Boy, uzunluk ve genişlik ikinci bir görüşten ya da tür ölçü tablosundan gelir; ağ bunları tahmin ediyormuş gibi davranmaz.
+- 2026-12-03 — Akış: önce ağ tahmin eder, uydurma döngüsü kısa bir aramayla inceltir. Darboğaz %70 civarında ailenin ifade gücü: sıradaki iş ML değil, aileye eksik ayarlar.
