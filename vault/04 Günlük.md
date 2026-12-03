@@ -196,3 +196,23 @@
   - **Görseller (repo dışı):**
     - `forge-ml/runs/c0_init/compare.png`, `forge-ml/runs/c2_init/compare.png`
     - `forge-ml/models/lion_v1/sheet.png`
+
+- **2026-12-03 öğleden sonra (2) — saç kartları + yele v9 + ışık/açı çeşitliliği:**
+  - **Sahibin geri bildirimi:** "yeleler slime gibi, ince detay yok, kafa uzun gibi". Sonra: "yele 2 katman gibi, çam ağacı gibi".
+  - **Kafa ölçüldü:** boyu c2'ye göre makul. Uzun görünmesinin sebebi yelenin yüzü gözlere kadar çerçevelememesiydi. Yüz halkası (`ruff` ayarı) eklendi; ağız boyu (`muzzle`) uydurmaya bırakıldı.
+  - **Yeni ayarlar:** `muzzle`, `leg` (bacak kalınlığı), `depth` (gövde derinliği), `ruff`. head_pitch, head_low ve fur_light menzilleri genişletildi. Toplam 16 ayar.
+  - **Motora saç kartı yeteneği (93dbb46):**
+    - `card{ pts, w, face, mat, shade, tint, mirror }`: heykelin taşıdığı dokulu şeritler. Kökün altındaki kemikle hareket ediyor.
+    - `mat{ tex = {kind = "hair"}, alpha, double }`: üretilen kıl dokusu (256×512). Mip'ler kapsamayı koruyor, uzaktan kartlar incelip kaybolmuyor.
+    - Renderer: doku dizisi, saydamlıktan MSAA kapsaması (titreşimli), saydam yerlerden geçen gölge, yandan görülen kartın inceltilmesi, arkadan gelen ışığın kılı geçmesi.
+    - glb: PNG baseColorTexture, alphaMode MASK, doubleSided. Khronos 0 hata.
+    - Kontrol ve hareket kartları atlıyor (açık şerit); rapor `card_tris` veriyor.
+    - Aynı yetenek ağaç testindeki yaprak kartlarını da çözüyor.
+  - **Yele v9:** ~100 SDF tutam yerine ~2.000 kart (12.000 üçgen): yüz halkası, tepe, asıl yele. Altında küçük, koyu bir hacim var; boşluklar derinlik gibi okunuyor.
+    - Tek kıl malzemesi + kart başına `tint`: altın → kahve → koyu geçişi dikişsiz.
+    - **Çam ağacı düzeltmesi (43d5090):** kartlar halka halka diziliydi ve boyları eşitti, uçlar basamak oluşturuyordu. Artık kökler titreşimli ızgaraya dağınık, boylar ±%35. Tepedeki kıl boyun boyunca geriye yatıyor, yandakiler düşüyor.
+  - **Işık ve açı çeşitliliği:** renderer'a seçilebilir ışık (yön, güç, renk, ortam). `forge batch` işleri kendi kameralarını ve ışığını taşıyabiliyor. `gen_data --vary`: her aslana 3 kamera (yan ±25°, eğim 0–22°) ve rastgele bir güneş. Model artık kamera açısını da tahmin ediyor.
+  - **Gerçek test seti (`ml/realset.py`):**
+    - iNaturalist araştırma düzeyi, "erkek" etiketli, yalnız CC0/CC-BY. 80 fotoğraf indirildi; lisans, atıf ve kaynak `manifest.jsonl`'de.
+    - SAM ile kesildi. 34'ü tüm vücut ve yan görünüm. Ayakta ya da yürüyen 8'i seçildi (yatanlar ailede yok); c0 ve c2 ile toplam 10.
+    - Yalnız ölçüm için; eğitimde kullanılmıyor.
