@@ -78,3 +78,32 @@
     - Şeytanın avukatı: ücretli "her şey motoru" RED (32/100); iç araç olarak ölçerek ilerle. Puan 38/100.
     - Bulut bizim yaklaşım için gerekmiyor.
     - Testler önerildi: T1 (5 gerçek ihtiyaç), T2 (kör karşılaştırma), T3 (itch paketi). Karar sahibin.
+  - **Kiln elle test edildi (sahibin isteği, akşamüstü):**
+    - Kurulum: `@instruktlabs/kiln@1.10.1`, ayrı klasörde (`~/desktop_local/TheDream/kiln-test`), kurulum scriptleri kapalı, 16 sn, 315 MB.
+    - Güvenlik: kodda telemetri yok. Sadece isteğe bağlı model sağlayıcıları (`kiln generate` için, anahtar gerekir) ve Poly Haven doku adresleri var.
+    - **Sandık:**
+      - İçi boş gövde, menteşeli kapak, demir bantlar, altın, açılma animasyonu.
+      - Yazması ~2 dk, render 6 sn (GPU görünüm 1 sn).
+      - Khronos 0 hata; Unity'de temiz açıldı.
+      - Görünüş düz renk ama temiz.
+    - **Aslan:**
+      - Metaball gövde + tüp bacaklar, ~3 dk.
+      - Oyuncak gibi duruyor: tek parça yele topu, tüp bacaklar, UV yok.
+      - Kendi uyarısı: "örtük yüzey deneysel".
+    - **Yürüyüş:**
+      - Kiln'de yaratık rig'i, IK ve yürüyüş üretici yok; bacak sallamayı elle yazdım.
+      - Kiln QA "geçti" dedi (0 uyarı), ama Unity'de patiler zeminin 2,3 cm altına giriyor.
+      - Yani hareket kontrolü yok.
+    - **Kiln'den alınacaklar:**
+      - `discover`: 167 yardımcı, düz dille aranabiliyor; her birinin sözleşmesi ve sınırları yazılı. Ajan için "motorun içindeki bilgi" tam bu.
+      - `defineParams` + `sweep`: parametreli varyantlar; uçları otomatik derleyip denetliyor.
+      - FLUSH_FACES: üst üste binen yüzleri (z-fighting) bulan kontrol.
+      - Revizyon referansları ve çapalı düzenlemeler.
+    - **forge'un önde olduğu yerler:**
+      - Organik SDF heykel + AO + boya.
+      - Dört ayaklı rig + IK yürüyüş.
+      - Hareket kontrolleri (kayma, batma, süzülme).
+      - Unity testi döngüde.
+      - Sprite / piksel çıktı.
+    - **Sonuç:** sert yüzeyli eşyada Kiln bizden hızlı ve olgun (ücretsiz, MIT). forge'un farkı canlılar, hareket ve hareket kontrolü.
+    - Kayıt: market-intel kanıtı eklendi. Görseller `examples/out/kiln/` (repo dışı).
