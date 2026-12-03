@@ -13,3 +13,11 @@
 - 2026-12-03 — Hareket kontrolü mutlak gömülmeye değil, dinlenme pozuna göre artışa bakar: duran modelde bilinçli iç içe geçmeler (bant tahtanın içinde) uyarı vermez, yalnız hareketin yarattığı gömülme uyarı verir.
 - 2026-12-03 — Menteşeli parçalarda pivot, hareketli parçanın en dış kenarına konur (sandık: bantların arkası). Böylece dönüşte hiçbir nokta eksenin arkasından gövdeye inmez.
 - 2026-12-03 — Sprite sheet'te kamera değil model döner: ışık ve gölge her yönde aynı kalır, ayak pikseli sabit. Satır = ekrandaki bakış yönü (S izleyiciye, E ekran sağı).
+- 2026-12-03 — Yumuşak renk geçişi köşe renkleriyle (COLOR_0, beyaz `_vc` malzeme kopyası); sert boya kendi malzemesini korur. Doku bake'i sonraya kaldı.
+- 2026-12-03 — İskelet kemiklerinin dinlenme dönüşü yok (yalnız konum): IK dünya uzayında çözülüp yerel Euler'e çevriliyor, Rust tarafı değişmeden kalıyor.
+- 2026-12-03 — Yürüyüş yerinde (in-place) + klipte yer hızı (`speed`, glTF `extras.speed`, sprite atlası): oyun hayvanı bu hızla taşır, basan ayak kaymaz. Ayak kontrolleri zeminin çerçevesinde yapılır.
+- 2026-12-03 — Basma noktası (contact) parmak yastığının ön-alt ucunda: topuk kalkarken pati bunun etrafında döner, parmak uçları yere girmez. Zemin y = 0 sözleşmesi temas kontrolünde de geçerli.
+- 2026-12-03 — Kürek kemiği omzu yükseltmez, göğsü aralarına indirir: düz bacaklı hayvanlarda bile adım erişilebilir kalır.
+- 2026-12-03 — Bacak kesişmesi iki katmanlı: kapsül yalnız aday bulur, karar deforme derideki sarım sayısıyla verilir (eklem kıvrımı ≠ kesişme). Yanlış alarm veren kontrol sorun saklayan kontrol kadar zararlı.
+- 2026-12-03 — Piksel art: render 4x, blok kapsamasıyla sert piksel, tek ortak palet (titreme olmasın), koyu ton kontur; ditheri yok.
+

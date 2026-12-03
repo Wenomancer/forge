@@ -6,11 +6,11 @@
 - [ ] GitHub özel repo açılsın mı?
 
 ## Sıradaki
-- [ ] Aslan v4: renk geçişleri hâlâ keskin (paint sınırları yumuşak karışmıyor: paint'e `blend` ile renk geçişi); yeni bağımsız eleştiri
-- [ ] Yürüyüş animasyonu (dört ayaklı iskelet + skinning) — sprite sheet'in asıl kullanım alanı
 - [ ] Doku/renk atlası: UV'ler hazır; prosedürel doku bake (gürültü renkleri, ton geçişi) PNG olarak glb'ye
-- [ ] Animasyon: iskelet şablonları (dört ayaklı, iki ayaklı), prosedürel yürüyüş, skinning (heykeller için)
-- [ ] 2D: piksel-art modu (en yakın komşu, palet), SVG/Lottie
+- [ ] Yürüyüş: ikinci bağımsız eleştirinin kalan maddeleri (bkz. Günlük); koşu/tırıs, dönüş, durma/kalkma, bekleme klipleri
+- [ ] İki ayaklı iskelet şablonu + yürüyüş (insan/goblin)
+- [ ] Deride eklem kıvrımları: dirsek/koltuk altı kendi içine katlanıyor (kontrol bunları bacak kesişmesinden ayırıyor ama görüntüde ince çizgi kalıyor) → eklem bölgesinde ağırlık yumuşatma
+- [ ] 2D: SVG/Lottie
 - [ ] MCP sarmalayıcı (look/build/render araç olarak)
 
 ## Bitti
@@ -27,3 +27,7 @@
 - [x] 2026-12-03 Hareket kontrolü: dinlenmeye göre fazladan gömülme, geride kalan parça, havada kalan parça; `anim` + `check` (3831a09)
 - [x] 2026-12-03 Sandık v2: içi oyuk gövde + kapak, menteşe en dış arka kenarda (bantlar artık gövdeye girmiyor), dıştan saran kayışlar, altın yığını + sikke + taşlar (3831a09)
 - [x] 2026-12-03 Sprite sheet: `forge sprites` saydam kareler, yön satırları, klip sütunları, sabit pivot pikseli, JSON atlas (327e324)
+- [x] 2026-12-03 Aslan v4: yumuşak boya kenarları (paint `blend`, köşe renkleri) (c0fc87f)
+- [x] 2026-12-03 İskelet + skinning + dört ayaklı yürüyüş; ayak kayması/gömülme/havada kalma, bacak kesişmesi, gövde zıplaması kontrolleri; yan + 3/4 şerit, zemin çizgisi, temas noktaları; glb'yi bağımsız oynatan betik (32e7b4c)
+- [x] 2026-12-03 Piksel-art sprite: `--pixel`, ortak palet, kontur (57f0cd1)
+- [x] 2026-12-03 Yürüyüş v2: 3B IK, hareketli gövde, kürek kemikleri, kıvrılan pati, gecikmeli kuyruk; derin doğrulamalı bacak kesişme kontrolü (967c832)
