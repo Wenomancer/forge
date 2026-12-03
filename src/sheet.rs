@@ -123,3 +123,72 @@ pub fn compose(tiles: &[(RgbaImage, String)], cols: u32, footer: &[String]) -> R
     }
     out
 }
+
+fn lin(c: u8) -> f32 {
+    crate::build::srgb_to_linear(c as f32 / 255.0)
+}
+
+fn srgb(l: f32) -> u8 {
+    let c = if l <= 0.0031308 { l * 12.92 } else { 1.055 * l.max(0.0).powf(1.0 / 2.4) - 0.055 };
+    (c.clamp(0.0, 1.0) * 255.0).round() as u8
+}
+
+/// Halve an image with 2x2 averaging of premultiplied, linear colour (no dark fringes at
+/// transparent edges).
+pub fn downsample2_premul(img: &RgbaImage) -> RgbaImage {
+    let (w, h) = (img.width() / 2, img.height() / 2);
+    let mut out = RgbaImage::new(w, h);
+    for y in 0..h {
+        for x in 0..w {
+            let (mut c, mut a) = ([0.0f32; 3], 0.0f32);
+            for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+                let p = img.get_pixel(2 * x + dx, 2 * y + dy).0;
+                let pa = p[3] as f32 / 255.0;
+                for k in 0..3 {
+                    c[k] += lin(p[k]) * pa;
+                }
+                a += pa;
+            }
+            let px = if a > 0.0 {
+                [srgb(c[0] / a), srgb(c[1] / a), srgb(c[2] / a), (a / 4.0 * 255.0).round() as u8]
+            } else {
+                [0, 0, 0, 0]
+            };
+            out.put_pixel(x, y, Rgba(px));
+        }
+    }
+    out
+}
+
+/// A transparent image over a light checkerboard (to look at sprites).
+pub fn over_checker(img: &RgbaImage) -> RgbaImage {
+    let mut out = RgbaImage::new(img.width(), img.height());
+    for (x, y, p) in img.enumerate_pixels() {
+        let bg = if ((x / 8) + (y / 8)) % 2 == 0 { 0.80 } else { 0.70 };
+        let a = p.0[3] as f32 / 255.0;
+        let mut q = [0u8; 4];
+        for k in 0..3 {
+            q[k] = srgb(lin(p.0[k]) * a + crate::build::srgb_to_linear(bg) * (1.0 - a));
+        }
+        q[3] = 255;
+        out.put_pixel(x, y, Rgba(q));
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn downsample_keeps_edge_colour_without_dark_fringe() {
+        // half the 2x2 block is opaque red, half transparent black: the result is red at 50% alpha
+        let mut img = RgbaImage::new(2, 2);
+        img.put_pixel(0, 0, Rgba([255, 0, 0, 255]));
+        img.put_pixel(0, 1, Rgba([255, 0, 0, 255]));
+        let out = downsample2_premul(&img);
+        let p = out.get_pixel(0, 0).0;
+        assert_eq!((p[0], p[1], p[2]), (255, 0, 0));
+        assert!((p[3] as i32 - 128).abs() <= 1, "{p:?}");
+    }
+}

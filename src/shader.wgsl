@@ -10,7 +10,7 @@ struct U {
     p0: vec4<f32>,        // x mode (0 lit, 1 clay, 2 normals), y wire, z grid minor, w grid major
     p1: vec4<f32>,        // x exposure, y ground y, z shadow texel (world), w ground fade radius
     p2: vec4<f32>,        // xyz ground centre, w grid on
-    bg: vec4<f32>,        // background (display space)
+    bg: vec4<f32>,        // background (display space); w <= 0: transparent, -w = shadow opacity
 };
 
 @group(0) @binding(0) var<uniform> u: U;
@@ -157,6 +157,11 @@ fn fs_main(i: VOut, @builtin(front_facing) ff: bool) -> @location(0) vec4<f32> {
     if (i.kind > 0.5) {
         // ground
         let sh = shadow_at(i.wpos, vec3<f32>(0.0, 1.0, 0.0));
+        if (u.bg.w <= 0.0) {
+            // transparent background: keep only the shadow, as black with alpha
+            let fade = 1.0 - smoothstep(0.55, 1.0, length(i.wpos.xz - u.p2.xz) / u.p1.w);
+            return vec4<f32>(0.0, 0.0, 0.0, (1.0 - sh) * (-u.bg.w) * fade);
+        }
         var g = vec3<f32>(0.42, 0.43, 0.45);
         if (u.p2.w > 0.5) {
             g = mix(g, vec3<f32>(0.30, 0.31, 0.33), minor * 0.35);

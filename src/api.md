@@ -114,9 +114,15 @@ forge render <scene> [--size 1600x1200] [--view iso|front|...] [--yaw 35 --pitch
 forge render <scene> --clip open --time 0.8   # one pose of a clip
 forge turntable <scene> [--frames 72] [--size 640] [--fps 30] [--gif]
 forge anim <scene> [--clip open] [--frames 8] [--size 320] [--view iso | --yaw 60 --pitch 15] [--video | --gif]
+forge sprites <scene> [--clip walk] [--frames 8] [--dirs 8] [--size 128] [--pitch 30] [--start 0] [--shadow 0.35]
 forge new <file.luau>        # template
 forge api                    # this text
 ```
+`forge sprites` writes a 2D sprite sheet: transparent frames, one row per facing (S = towards the viewer, E = screen
+right; 2 dirs = E, W), one column per clip frame, an orthographic camera at `--pitch` (0 side view, 30 isometric, 90
+top-down) and the model turned about its origin, so the light is the same in every row and the origin (feet) stays at
+`pivot_px` in every frame. Next to it: `.sprites.json` (frame size, pivot, fps, facing per row) and a
+`.sprites.preview.png` on a checkerboard to look at.
 Views: front, back, side (+X), otherside (-X), top, bottom, iso, isoback.
 Clay mode shows back faces in magenta (inside-out or open geometry). UV mode shows a checker (8 squares per
 repeat): squares should look square and the same size everywhere; parts without UVs are flat magenta.

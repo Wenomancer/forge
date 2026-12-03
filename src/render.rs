@@ -79,6 +79,8 @@ pub struct Opts {
     pub wire: bool,
     pub grid: bool,
     pub exposure: f32,
+    /// Transparent background; the ground only keeps the shadow at this opacity (0 = no shadow).
+    pub transparent: Option<f32>,
 }
 
 fn look_at(eye: Vec3, target: Vec3, up: Vec3) -> Mat4 {
@@ -96,6 +98,30 @@ fn persp_proj(fov_y: f32, aspect: f32, near: f32, far: f32) -> Mat4 {
 
 fn srgb_to_lin(c: f32) -> f32 {
     crate::build::srgb_to_linear(c)
+}
+
+fn lin_to_srgb(c: f32) -> f32 {
+    if c <= 0.0031308 {
+        c * 12.92
+    } else {
+        1.055 * c.powf(1.0 / 2.4) - 0.055
+    }
+}
+
+/// The multisample resolve leaves edge pixels premultiplied (object samples over transparent
+/// black); PNG wants straight alpha. Divide in linear space, where the resolve averaged.
+fn unpremultiply(px: &mut [u8]) {
+    for p in px.chunks_exact_mut(4) {
+        let a = p[3];
+        if a == 0 || a == 255 {
+            continue;
+        }
+        let af = a as f32 / 255.0;
+        for c in &mut p[..3] {
+            let l = srgb_to_lin(*c as f32 / 255.0) / af;
+            *c = (lin_to_srgb(l.min(1.0)) * 255.0).round() as u8;
+        }
+    }
 }
 
 impl Renderer {
@@ -339,7 +365,7 @@ impl Renderer {
             p1: [o.exposure, sc.ground_y, 2.0 * lr / shadow_size as f32, r * 4.0],
             p2: [c.x, sc.ground_y, c.z, if o.grid { 1.0 } else { 0.0 }],
             // the ground blends into the background after tonemapping, i.e. in linear output space
-            bg: [bg[0], bg[1], bg[2], 1.0],
+            bg: [bg[0], bg[1], bg[2], match o.transparent { Some(sh) => -sh.clamp(0.0, 1.0), None => 1.0 }],
         };
         let ubo = dev.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("uniforms"),
@@ -418,7 +444,10 @@ impl Renderer {
             }
         }
         {
-            let clear = wgpu::Color { r: bg[0] as f64, g: bg[1] as f64, b: bg[2] as f64, a: 1.0 };
+            let clear = match o.transparent {
+                Some(_) => wgpu::Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 },
+                None => wgpu::Color { r: bg[0] as f64, g: bg[1] as f64, b: bg[2] as f64, a: 1.0 },
+            };
             let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("main pass"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -478,6 +507,9 @@ impl Renderer {
             pixels[y * w4..(y + 1) * w4].copy_from_slice(&bytes[y * row..y * row + w4]);
         }
         drop(data);
+        if o.transparent.is_some() {
+            unpremultiply(&mut pixels);
+        }
         let img = RgbaImage::from_raw(w, h, pixels).ok_or_else(|| anyhow!("bad image size"))?;
         readback.unmap();
         Ok(img)
@@ -530,6 +562,21 @@ pub fn orbit_cam(bmin: Vec3, bmax: Vec3, yaw_deg: f32, pitch_deg: f32, aspect: f
     let dist = r / half.sin() * 1.02 / zoom.max(0.05);
     let up = if pitch_deg.abs() > 89.0 { Vec3::NEG_Z } else { Vec3::Y };
     Camera { eye: c + dir * dist, target: c, up, ortho: None, fov_y, near: dist * 0.02, far: dist + r * 8.0 }
+}
+
+/// Orthographic camera for sprites: looks at `target` from yaw/pitch with a square window of
+/// half size `half` metres.
+pub fn sprite_cam(target: Vec3, yaw_deg: f32, pitch_deg: f32, half: f32, reach: f32) -> Camera {
+    let (yaw, pitch) = (yaw_deg.to_radians(), pitch_deg.to_radians());
+    let dir = Vec3::new(yaw.sin() * pitch.cos(), pitch.sin(), yaw.cos() * pitch.cos());
+    let up = if pitch_deg.abs() > 89.0 { Vec3::new(-yaw.sin(), 0.0, -yaw.cos()) * pitch_deg.signum() } else { Vec3::Y };
+    Camera { eye: target + dir * reach * 3.0, target, up, ortho: Some((half, half)), fov_y: 0.0, near: 0.001, far: reach * 6.0 }
+}
+
+/// A point in the camera's view space (x right, y up, metres from the view axis).
+pub fn view_xy(cam: &Camera, p: Vec3) -> glam::Vec2 {
+    let q = look_at(cam.eye, cam.target, cam.up).transform_point3(p);
+    glam::Vec2::new(q.x, q.y)
 }
 
 pub struct NamedView {

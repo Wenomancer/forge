@@ -92,6 +92,36 @@ enum Cmd {
         #[arg(short, long)]
         out: Option<PathBuf>,
     },
+    /// Sprite sheet for 2D games: transparent frames, one row per facing direction, one column per
+    /// animation frame, plus a JSON atlas (frame size, pivot pixel, fps, facing per row)
+    Sprites {
+        scene: PathBuf,
+        /// Animation clip to sample (default: no animation, one frame per direction)
+        #[arg(long)]
+        clip: Option<String>,
+        /// Frames per direction when a clip is given
+        #[arg(long, default_value_t = 8)]
+        frames: u32,
+        /// Facing directions: 1, 2 (E, W), 4, 8 or 16
+        #[arg(long, default_value_t = 8)]
+        dirs: u32,
+        /// Frame size in pixels (square)
+        #[arg(long, default_value_t = 128)]
+        size: u32,
+        /// Camera elevation in degrees: 0 = side view, 30 = classic 2D isometric, 90 = top-down
+        #[arg(long, default_value_t = 30.0)]
+        pitch: f32,
+        /// Turn every facing by this many degrees (e.g. 45 for diamond isometric)
+        #[arg(long, default_value_t = 0.0)]
+        start: f32,
+        /// Ground shadow opacity, 0 = none
+        #[arg(long, default_value_t = 0.35)]
+        shadow: f32,
+        #[arg(long, default_value = "lit")]
+        mode: String,
+        #[arg(short, long)]
+        out: Option<PathBuf>,
+    },
     /// Turntable video (mp4, or gif with --gif) via ffmpeg
     Turntable {
         scene: PathBuf,
@@ -280,7 +310,7 @@ fn run() -> Result<()> {
             let t = Instant::now();
             let rd = render::Renderer::new()?;
             let sc = rd.upload(&l.built);
-            let opts = render::Opts { mode: mode_id(&mode)?, wire, grid: !nogrid, exposure: 1.0 };
+            let opts = render::Opts { mode: mode_id(&mode)?, wire, grid: !nogrid, exposure: 1.0, transparent: None };
             let mut tiles = Vec::new();
             for v in views.split(',').map(str::trim).filter(|s| !s.is_empty()) {
                 let nv = render::named_view(v, sc.bmin, sc.bmax, 1.0)?;
@@ -342,7 +372,7 @@ fn run() -> Result<()> {
                     c
                 }
             };
-            let opts = render::Opts { mode: mode_id(&mode)?, wire, grid: !nogrid, exposure };
+            let opts = render::Opts { mode: mode_id(&mode)?, wire, grid: !nogrid, exposure, transparent: None };
             let big = rd.render(&sc, &cam, w * ss, h * ss, &opts)?;
             let img = if ss > 1 { image::imageops::resize(&big, w, h, image::imageops::FilterType::Triangle) } else { big };
             let dir = out_dir(&scene, &out)?;
@@ -375,7 +405,7 @@ fn run() -> Result<()> {
             let mot = motion::check_clip(b, ci);
             warnings.extend(mot.warnings.iter().cloned());
             let rd = render::Renderer::new()?;
-            let opts = render::Opts { mode: mode_id(&mode)?, wire: false, grid: true, exposure: 1.0 };
+            let opts = render::Opts { mode: mode_id(&mode)?, wire: false, grid: true, exposure: 1.0, transparent: None };
             let cam_for = |sc: &render::SceneGpu, aspect: f32| -> Result<render::Camera> {
                 Ok(match yaw {
                     Some(y) => render::orbit_cam(sc.bmin, sc.bmax, y, pitch, aspect, 1.0),
@@ -438,12 +468,144 @@ fn run() -> Result<()> {
                 }))?
             );
         }
+        Cmd::Sprites { scene, clip, frames, dirs, size, pitch, start, shadow, mode, out } => {
+            let l = load(&scene)?;
+            let b = &l.built;
+            let t = Instant::now();
+            if ![1, 2, 4, 8, 16].contains(&dirs) {
+                bail!("--dirs must be 1, 2, 4, 8 or 16 (got {dirs})");
+            }
+            if !(16..=1024).contains(&size) {
+                bail!("--size must be 16..1024 pixels (got {size})");
+            }
+            let ci = match &clip {
+                Some(_) => Some(b.clip_index(clip.as_deref())?),
+                None => None,
+            };
+            // frame times
+            let times: Vec<f32> = match ci {
+                Some(ci) => {
+                    let c = &b.clips[ci];
+                    let n = frames.clamp(1, 64);
+                    (0..n)
+                        .map(|k| if n == 1 { 0.0 } else if c.looping { c.length * k as f32 / n as f32 } else { c.length * k as f32 / (n - 1) as f32 })
+                        .collect()
+                }
+                None => vec![0.0],
+            };
+            let poses: Vec<Vec<glam::Mat4>> = times.iter().map(|&tm| match ci { Some(ci) => b.pose(ci, tm), None => b.rest() }).collect();
+            // facings: the model turns about the vertical axis through its origin; the camera and
+            // the light stay put, so every facing is lit the same way and the origin keeps its pixel
+            let names8 = ["S", "SE", "E", "NE", "N", "NW", "W", "SW"];
+            let angles: Vec<f32> = match dirs {
+                1 => vec![start],
+                2 => vec![start + 90.0, start + 270.0],
+                n => (0..n).map(|k| start + k as f32 * 360.0 / n as f32).collect(),
+            };
+            let facing = |a: f32| -> String {
+                let k = (a.rem_euclid(360.0) / 22.5).round() as i32;
+                if k % 2 == 0 { names8[((k / 2) % 8) as usize].to_string() } else { format!("{:.1}", a.rem_euclid(360.0)) }
+            };
+            let union = poses.iter().filter_map(|p| b.bounds_with(p)).reduce(|a, z| (a.0.min(z.0), a.1.max(z.1)));
+            let Some((lo, hi)) = union else { bail!("the scene is empty") };
+            let turned_corners = |a: f32| {
+                let r = glam::Mat4::from_rotation_y(a.to_radians());
+                render::corners(lo, hi).map(|c| r.transform_point3(c))
+            };
+            let all: Vec<glam::Vec3> = angles.iter().flat_map(|&a| turned_corners(a)).collect();
+            let wlo = all.iter().fold(glam::Vec3::splat(f32::MAX), |m, p| m.min(*p));
+            let whi = all.iter().fold(glam::Vec3::splat(f32::MIN), |m, p| m.max(*p));
+            let reach = ((whi - wlo).length() * 0.5).max(0.01) + glam::Vec3::new(0.0, (lo.y + hi.y) * 0.5, 0.0).length();
+            // window: centred horizontally on the turning axis, vertically on the extent
+            let axis = glam::Vec3::new(0.0, (lo.y + hi.y) * 0.5, 0.0);
+            let probe = render::sprite_cam(axis, 0.0, pitch, 1.0, reach);
+            let (mut xm, mut y0, mut y1) = (0.0f32, f32::MAX, f32::MIN);
+            for p in &all {
+                let v = render::view_xy(&probe, *p);
+                xm = xm.max(v.x.abs());
+                y0 = y0.min(v.y);
+                y1 = y1.max(v.y);
+            }
+            let half = (xm.max((y1 - y0) * 0.5) * 1.06).max(0.005);
+            let up_axis = {
+                let fwd = (probe.target - probe.eye).normalize();
+                fwd.cross(probe.up).normalize().cross(fwd)
+            };
+            let cam = render::sprite_cam(axis + up_axis * ((y0 + y1) * 0.5), 0.0, pitch, half, reach);
+            let origin_v = render::view_xy(&cam, glam::Vec3::ZERO);
+            let pivot_px = [(origin_v.x / half + 1.0) * 0.5 * size as f32, (1.0 - origin_v.y / half) * 0.5 * size as f32];
+            let rd = render::Renderer::new()?;
+            let opts = render::Opts { mode: mode_id(&mode)?, wire: false, grid: false, exposure: 1.0, transparent: Some(shadow) };
+            let (cols, rows) = (times.len() as u32, angles.len() as u32);
+            let mut atlas = image::RgbaImage::new(cols * size, rows * size);
+            let mut tiles = Vec::new();
+            for (ri, &a) in angles.iter().enumerate() {
+                let turn = glam::Mat4::from_rotation_y(a.to_radians());
+                for (fi, pose) in poses.iter().enumerate() {
+                    let worlds: Vec<glam::Mat4> = pose.iter().map(|m| turn * *m).collect();
+                    let sc = rd.upload_with(b, &worlds, Some((wlo, whi)));
+                    let big = rd.render(&sc, &cam, size * 2, size * 2, &opts)?;
+                    let img = sheet::downsample2_premul(&big);
+                    image::imageops::replace(&mut atlas, &img, (fi as u32 * size) as i64, (ri as u32 * size) as i64);
+                    if fi < 8 {
+                        tiles.push((sheet::over_checker(&img), format!("{} T={:.2}", facing(a), times[fi])));
+                    }
+                }
+            }
+            let dir = out_dir(&scene, &out)?;
+            let base = match &ci {
+                Some(ci) => format!("{}.{}", stem(&scene), b.clips[*ci].name),
+                None => stem(&scene),
+            };
+            let png = dir.join(format!("{base}.sprites.png"));
+            atlas.save(&png)?;
+            let preview = dir.join(format!("{base}.sprites.preview.png"));
+            let footer = vec![format!(
+                "{} SPRITES  {} DIRS X {} FRAMES  {}PX  PITCH {:.0}  PIVOT X{:.0} Y{:.0}",
+                b.name.to_uppercase(),
+                rows,
+                cols,
+                size,
+                pitch,
+                pivot_px[0],
+                pivot_px[1]
+            )];
+            let pcols = if cols == 1 { rows.min(4) } else { cols.min(8) };
+            sheet::compose(&tiles, pcols, &footer).save(&preview)?;
+            let (fps, looping) = match ci {
+                Some(ci) => {
+                    let c = &b.clips[ci];
+                    (if c.length > 0.0 { (cols as f32 - if c.looping { 0.0 } else { 1.0 }) / c.length } else { 0.0 }, c.looping)
+                }
+                None => (0.0, false),
+            };
+            let atlas_json = json!({
+                "image": png.file_name().map(|s| s.to_string_lossy().to_string()),
+                "frame": [size, size], "cols": cols, "rows": rows,
+                "pivot_px": [(pivot_px[0] * 10.0).round() / 10.0, (pivot_px[1] * 10.0).round() / 10.0],
+                "metres_per_px": 2.0 * half / size as f32,
+                "pitch": pitch, "fps": (fps * 100.0).round() / 100.0, "loop": looping,
+                "clip": ci.map(|ci| b.clips[ci].name.clone()),
+                "times": times.iter().map(|t| (t * 1000.0).round() / 1000.0).collect::<Vec<_>>(),
+                "rows_info": angles.iter().enumerate().map(|(r, &a)| json!({"row": r, "facing": facing(a), "angle": a.rem_euclid(360.0)})).collect::<Vec<_>>(),
+                "note": "row = facing on screen (S = towards the viewer, E = screen right); column = frame; pivot_px = where the model's origin (feet) lands in every frame",
+            });
+            let jpath = dir.join(format!("{base}.sprites.json"));
+            std::fs::write(&jpath, serde_json::to_string_pretty(&atlas_json)?)?;
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&json!({
+                    "sprites": png, "atlas": jpath, "preview": preview, "rows": rows, "cols": cols,
+                    "pivot_px": atlas_json["pivot_px"], "ms": {"script": l.ms_script, "build": l.ms_build, "render": t.elapsed().as_millis()},
+                }))?
+            );
+        }
         Cmd::Turntable { scene, frames, size, fps, pitch, mode, gif, out } => {
             let l = load(&scene)?;
             let t = Instant::now();
             let rd = render::Renderer::new()?;
             let sc = rd.upload(&l.built);
-            let opts = render::Opts { mode: mode_id(&mode)?, wire: false, grid: true, exposure: 1.0 };
+            let opts = render::Opts { mode: mode_id(&mode)?, wire: false, grid: true, exposure: 1.0, transparent: None };
             let dir = out_dir(&scene, &out)?;
             let tmp = dir.join(format!(".{}-frames", stem(&scene)));
             std::fs::create_dir_all(&tmp)?;
