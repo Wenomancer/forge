@@ -160,8 +160,9 @@ return group{ name = "lion", rig,                          -- the rig sits in th
   follows up to 4 bones, weighted by how close it is to their parts and their `blend` (overlap and blend the parts
   at joints: elbows, hocks, the neck; a bigger blend = a softer bend). Exported as a glTF skin.
 - `walk{ rig, name = "walk", length = 1.2, stride = 0.35, duty = 0.62, center, offset, track, lift, roll, curl, bob,
-  body_roll, yaw, shift, blade, blade_swing, head, head_bob, head_sway, nod, tail = {sway, lag, bounce}, phase, fps }`:
-  an in-place walk.
+  body_roll, yaw, shift, blade, blade_swing, head, head_bob, head_sway, nod, tail = {sway, lag, bounce}, rise, phase,
+  fps }`: an in-place walk. `rise` (m, or `{front =, hind =}`) carries the body higher than at rest (straighter planted
+  legs) or lower (a crouch); too much for the stride is an error with the longest stride that still works.
   - Paws: each is planted for `duty` of the cycle and slides back `stride` m under the body. `center` places the
     stance (0 = around the rest paw, 1 = under the shoulder/hip), `offset` moves it forward (m), `track` = the paws'
     distance from the middle. At toe-off the heel lifts `roll`° about the toe pads (35-40). In the swing the

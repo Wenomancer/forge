@@ -40,6 +40,8 @@ def main():
     ap.add_argument("--model", action="append", default=[], help="name=path/to/head.pt")
     ap.add_argument("--clip", default="walk")
     ap.add_argument("--out", required=True)
+    ap.add_argument("--set", action="append", default=[], help="name=value: change a default knob (to test a new default)")
+    ap.add_argument("--no-sheet", action="store_true")
     a = ap.parse_args()
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
@@ -48,6 +50,11 @@ def main():
     tests = json.loads(Path(a.test).read_text())
     decl = json.loads(subprocess.run([FORGE, "params", a.scene], capture_output=True, text=True, check=True).stdout)
     default = {k: v["default"] for k, v in decl.items()}
+    for kv in a.set:
+        k, v = kv.split("=", 1)
+        if k not in default:
+            sys.exit(f"--set: unknown knob '{k}'")
+        default[k] = float(v)
     models = {}
     for spec in a.model:
         name, path = spec.split("=", 1)
@@ -93,6 +100,8 @@ def main():
     summary = {n: {k: round(float(np.mean([r[n][k] for r in rows])), 3) for k in ("iou", "loss")} for n in keys}
     (out / "eval.json").write_text(json.dumps({"photos": rows, "mean": summary, "seconds": round(time.time() - t0)}, indent=1))
     print(json.dumps({"mean": summary}))
+    if a.no_sheet:
+        return
 
     # sheet: photo | default | each model (full-quality renders)
     from fit import cutout  # noqa: E402

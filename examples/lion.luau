@@ -14,6 +14,7 @@ local P = params{
 	muzzle = { 0.89, 0.65, 1.15, "muzzle length in front of the eyes" },
 	ruff = { 0.06, -0.08, 0.08, "how far forward the mane frames the face, in metres (+ = towards the eyes)" },
 	leg = { 1.0, 0.85, 1.3, "leg thickness" },
+	stance = { 0, -0.04, 0.07, "body carried higher while walking, in metres: straighter legs (+) or a crouch (-)" },
 	depth = { 1.0, 0.8, 1.2, "body depth: chest and belly lower" },
 	mane = { 1.0, 0.5, 1.4, "mane volume (root ring radius, lock thickness)" },
 	mane_len = { 1.0, 0.6, 1.8, "mane hair length (long: down over the chest)" },
@@ -81,7 +82,7 @@ local rig = quadruped{
 	-- hip, knee, hock, toe pads: a high hock over a near-upright metatarsus
 	hind = { { 0.17, 0.85, -0.48 }, { 0.19, 0.51, -0.44 }, { 0.19, 0.33, -0.66 }, { 0.19, 0, -0.54 } },
 }
-walk{ rig = rig, name = "walk", length = 1.2, stride = 0.66, duty = 0.62,
+walk{ rig = rig, name = "walk", length = 1.2, stride = 0.66, duty = 0.62, rise = { front = P.stance, hind = 0.25 * P.stance },
 	center = { front = 0.7, hind = 0.5 }, offset = { hind = -0.1 }, track = { front = 0.14, hind = 0.15 },
 	lift = { front = 0.15, hind = 0.12 }, roll = { front = 30, hind = 35 }, curl = { front = 100, hind = 38 },
 	bob = 0.018, blade = 0.06, blade_swing = 12, body_roll = 5.5, yaw = 3.5, shift = 0.025,

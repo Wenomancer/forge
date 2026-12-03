@@ -1446,7 +1446,7 @@ function walk(p)
 	end
 	local ok, res = pcall(function()
 		local KEYS = { "rig", "name", "length", "stride", "lift", "duty", "bob", "nod", "phase", "fps", "center", "roll", "curl",
-			"track", "body_roll", "yaw", "shift", "blade", "blade_swing", "head", "head_bob", "head_sway", "tail", "offset" }
+			"track", "body_roll", "yaw", "shift", "blade", "blade_swing", "head", "head_bob", "head_sway", "tail", "offset", "rise" }
 		local allowed = {}
 		for _, k in ipairs(KEYS) do
 			allowed[k] = true
@@ -1489,6 +1489,15 @@ function walk(p)
 		end
 		local track = per_leg(p.track, trackd.front, trackd.hind, "track")
 		local bob = num(p.bob, 0.012, "bob", 0)
+		-- the body carried this much higher than at rest (m): the planted legs straighten (+) or crouch (-);
+		-- a number, or { front =, hind = } (withers and hips apart: the back pitches)
+		local rise_f, rise_h = 0, 0
+		if type(p.rise) == "table" then
+			rise_f, rise_h = num(p.rise.front, 0, "rise.front"), num(p.rise.hind, 0, "rise.hind")
+		elseif p.rise ~= nil then
+			rise_f = num(p.rise, 0, "rise")
+			rise_h = rise_f
+		end
 		local broll = math.rad(num(p.body_roll, 3, "body_roll"))
 		local yaw = math.rad(num(p.yaw, 3, "yaw"))
 		local shift = num(p.shift, 0.012, "shift")
@@ -1538,8 +1547,8 @@ function walk(p)
 
 		-- the body (world rotation + position of hips, spine, chest), before the legs
 		local function body(t)
-			local bh = bob * math.cos(2 * TWO_PI * cyc(t, phase.hind_L + duty / 2))
-			local bf = bob * math.cos(2 * TWO_PI * cyc(t, phase.front_L + duty / 2))
+			local bh = bob * math.cos(2 * TWO_PI * cyc(t, phase.hind_L + duty / 2)) + rise_h
+			local bf = bob * math.cos(2 * TWO_PI * cyc(t, phase.front_L + duty / 2)) + rise_f
 			local Lc = math.max(0.05, C[3] - H[3])
 			local pitch = -math.atan((bf - bh) / Lc)
 			local swing_h = math.cos(TWO_PI * cyc(t, phase.hind_L + (1 + duty) / 2)) -- +1 while the left hind swings
@@ -1838,7 +1847,7 @@ function walk(p)
 			end
 			fail(string.format(
 				"stride %.3f is too long: leg '%s' misses its planted paw by %.3f m even with the heel lifted. "
-					.. "Use stride <= %.2f, a larger center (stance under the hip/shoulder), less bob or blade, or longer legs.",
+					.. "Use stride <= %.2f, a larger center (stance under the hip/shoulder), less bob, blade or rise, or longer legs.",
 				stride, bad, miss, math.floor(lo * 100) / 100
 			))
 		end
