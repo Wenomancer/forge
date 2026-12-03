@@ -85,6 +85,14 @@ pub fn write_glb(b: &Built, path: &Path) -> Result<()> {
                 let vi = bin.view(&ib, 34963);
                 bin.accessor(vi, 5125, m.idx.len(), "SCALAR", None)
             };
+            if p.skin.is_some() {
+                let jb: Vec<u8> = s.joints.iter().flat_map(|j| j.iter().flat_map(|x| x.to_le_bytes())).collect();
+                let vj = bin.view(&jb, 34962);
+                attrs["JOINTS_0"] = json!(bin.accessor(vj, 5123, s.joints.len(), "VEC4", None));
+                let wf: Vec<f32> = s.weights.iter().flat_map(|w| *w).collect();
+                let vw = bin.view(&f32_bytes(&wf), 34962);
+                attrs["WEIGHTS_0"] = json!(bin.accessor(vw, 5126, s.weights.len(), "VEC4", None));
+            }
             prims.push(json!({"attributes": attrs, "indices": ai, "material": s.mat, "mode": 4}));
         }
         if !prims.is_empty() {
@@ -93,8 +101,21 @@ pub fn write_glb(b: &Built, path: &Path) -> Result<()> {
         }
     }
 
+    // skins: joints are the bone nodes (ExNode id = glTF node index)
+    let mut skins: Vec<Value> = Vec::new();
+    let mut part_skin: Vec<Option<usize>> = vec![None; b.parts.len()];
+    for (pi, p) in b.parts.iter().enumerate() {
+        if let (Some(sk), Some(_)) = (&p.skin, part_mesh[pi]) {
+            let m: Vec<f32> = sk.ibm.iter().flat_map(|m| m.to_cols_array()).collect();
+            let v = bin.plain_view(&f32_bytes(&m));
+            let a = bin.accessor(v, 5126, sk.ibm.len(), "MAT4", None);
+            skins.push(json!({"name": p.name, "joints": sk.joints, "inverseBindMatrices": a, "skeleton": sk.root}));
+            part_skin[pi] = Some(skins.len() - 1);
+        }
+    }
+
     let mut nodes: Vec<Value> = Vec::new();
-    fn add_node(n: &ExNode, nodes: &mut Vec<Value>, part_mesh: &[Option<usize>]) -> usize {
+    fn add_node(n: &ExNode, nodes: &mut Vec<Value>, part_mesh: &[Option<usize>], part_skin: &[Option<usize>]) -> usize {
         let idx = nodes.len();
         debug_assert_eq!(idx, n.id, "glTF node order must match ExNode ids");
         nodes.push(Value::Null);
@@ -111,14 +132,17 @@ pub fn write_glb(b: &Built, path: &Path) -> Result<()> {
         if let Some(Some(m)) = n.part.map(|p| part_mesh[p]) {
             v["mesh"] = json!(m);
         }
-        let kids: Vec<usize> = n.children.iter().map(|c| add_node(c, nodes, part_mesh)).collect();
+        if let Some(Some(sk)) = n.part.map(|p| part_skin[p]) {
+            v["skin"] = json!(sk);
+        }
+        let kids: Vec<usize> = n.children.iter().map(|c| add_node(c, nodes, part_mesh, part_skin)).collect();
         if !kids.is_empty() {
             v["children"] = json!(kids);
         }
         nodes[idx] = v;
         idx
     }
-    let root = add_node(&b.root, &mut nodes, &part_mesh);
+    let root = add_node(&b.root, &mut nodes, &part_mesh, &part_skin);
 
     let mut animations: Vec<Value> = Vec::new();
     for c in &b.clips {
@@ -144,7 +168,12 @@ pub fn write_glb(b: &Built, path: &Path) -> Result<()> {
             samplers.push(json!({"input": tacc, "output": oa, "interpolation": "LINEAR"}));
             channels.push(json!({"sampler": samplers.len() - 1, "target": {"node": ch.node, "path": path}}));
         }
-        animations.push(json!({"name": c.name, "samplers": samplers, "channels": channels}));
+        let mut a = json!({"name": c.name, "samplers": samplers, "channels": channels, "extras": {"loop": c.looping}});
+        if c.speed.length() > 0.0 {
+            // ground speed of an in-place locomotion cycle (m/s, model space): move the object at this speed
+            a["extras"]["speed"] = json!(c.speed.to_array());
+        }
+        animations.push(a);
     }
 
     let mut uses_strength = false;
@@ -189,6 +218,9 @@ pub fn write_glb(b: &Built, path: &Path) -> Result<()> {
     }
     if !animations.is_empty() {
         doc["animations"] = json!(animations);
+    }
+    if !skins.is_empty() {
+        doc["skins"] = json!(skins);
     }
     if uses_strength {
         doc["extensionsUsed"] = json!(["KHR_materials_emissive_strength"]);

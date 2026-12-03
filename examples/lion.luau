@@ -10,57 +10,70 @@ local nose     = mat{ name = "nose", color = "#7d4a3a", rough = 0.5 }
 local dark     = mat{ name = "dark", color = "#1e1512", rough = 0.45 }
 local amber    = mat{ name = "eye", color = "#c8901e", rough = 0.25 }
 
+-- skeleton (world joint positions; legs for the left side +X, mirrored to the right)
+local rig = quadruped{
+	hips = { 0, 0.86, -0.46 }, spine = { 0, 0.86, -0.08 }, chest = { 0, 0.88, 0.30 },
+	neck = { 0, 1.02, 0.52 }, head = { 0, 1.22, 0.86 },
+	tail = { { 0, 0.96, -0.64 }, { 0, 0.80, -1.00 }, { 0, 0.55, -1.13 }, { 0, 0.43, -1.30 } },
+	-- shoulder, elbow, wrist, toe pads (where the paw pivots when the heel lifts)
+	front = { { 0.18, 0.80, 0.36 }, { 0.19, 0.50, 0.30 }, { 0.18, 0.14, 0.45 }, { 0.18, 0, 0.67 } },
+	-- hip, knee, hock, toe pads
+	hind = { { 0.17, 0.80, -0.48 }, { 0.19, 0.46, -0.56 }, { 0.19, 0.28, -0.81 }, { 0.19, 0, -0.505 } },
+}
+walk{ rig = rig, name = "walk", length = 1.2, stride = 0.45, lift = 0.08, duty = 0.62, bob = 0.012, center = 0.8 }
+
 return group{ name = "lion",
-	sculpt{ name = "body", voxel = 0.01, tris = 18000, mat = fur,
+	rig,
+	sculpt{ name = "body", voxel = 0.01, tris = 18000, mat = fur, skin = "hips", bone = "spine",
 		-- torso: deep chest down to the elbows, level back, tucked belly, round haunches
-		S.ellipsoid{ at = { 0, 0.80, -0.04 }, r = { 0.26, 0.27, 0.64 } },
-		S.ellipsoid{ at = { 0, 0.78, 0.34 }, r = { 0.29, 0.36, 0.30 }, blend = 0.18 },
-		S.sphere{ at = { 0, 0.86, -0.50 }, r = 0.27, blend = 0.2 },
-		S.ellipsoid{ at = { 0.14, 0.78, -0.52 }, r = { 0.15, 0.27, 0.25 }, blend = 0.14, mirror = "x" }, -- haunches
-		S.ellipsoid{ at = { 0.13, 1.00, 0.30 }, r = { 0.09, 0.14, 0.15 }, blend = 0.1, mirror = "x" },   -- shoulder blades
+		S.ellipsoid{ bone = "spine", at = { 0, 0.80, -0.04 }, r = { 0.26, 0.27, 0.64 } },
+		S.ellipsoid{ bone = "chest", at = { 0, 0.78, 0.34 }, r = { 0.29, 0.36, 0.30 }, blend = 0.18 },
+		S.sphere{ bone = "hips", at = { 0, 0.86, -0.50 }, r = 0.27, blend = 0.2 },
+		S.ellipsoid{ bone = "hips", at = { 0.14, 0.78, -0.52 }, r = { 0.15, 0.27, 0.25 }, blend = 0.14, mirror = "x" }, -- haunches
+		S.ellipsoid{ bone = "chest", at = { 0.13, 1.00, 0.30 }, r = { 0.09, 0.14, 0.15 }, blend = 0.1, mirror = "x" },   -- shoulder blades
 		-- front legs: upper arm, elbow behind, forearm to the wrist, big paw with toes
-		S.ellipsoid{ at = { 0.18, 0.60, 0.34 }, r = { 0.12, 0.22, 0.15 }, blend = 0.1, mirror = "x" },
-		S.sphere{ at = { 0.19, 0.50, 0.23 }, r = 0.075, blend = 0.06, mirror = "x" },
-		S.cone{ a = { 0.18, 0.55, 0.38 }, b = { 0.18, 0.14, 0.45 }, r = 0.105, r2 = 0.08, blend = 0.06, mirror = "x" },
-		S.ellipsoid{ at = { 0.18, 0.07, 0.52 }, r = { 0.115, 0.07, 0.15 }, blend = 0.05, mirror = "x" },
-		S.sphere{ at = { 0.13, 0.05, 0.635 }, r = 0.038, blend = 0.02, mirror = "x" },
-		S.sphere{ at = { 0.18, 0.055, 0.65 }, r = 0.04, blend = 0.02, mirror = "x" },
-		S.sphere{ at = { 0.23, 0.05, 0.635 }, r = 0.038, blend = 0.02, mirror = "x" },
+		S.ellipsoid{ bone = "upperarm_L", at = { 0.18, 0.60, 0.34 }, r = { 0.12, 0.22, 0.15 }, blend = 0.1, mirror = "x" },
+		S.sphere{ bone = "forearm_L", at = { 0.19, 0.50, 0.23 }, r = 0.075, blend = 0.06, mirror = "x" },
+		S.cone{ bone = "forearm_L", a = { 0.18, 0.55, 0.38 }, b = { 0.18, 0.14, 0.45 }, r = 0.105, r2 = 0.08, blend = 0.06, mirror = "x" },
+		S.ellipsoid{ bone = "paw_L", at = { 0.18, 0.07, 0.52 }, r = { 0.115, 0.07, 0.15 }, blend = 0.05, mirror = "x" },
+		S.sphere{ bone = "paw_L", at = { 0.13, 0.04, 0.635 }, r = 0.038, blend = 0.02, mirror = "x" },
+		S.sphere{ bone = "paw_L", at = { 0.18, 0.042, 0.65 }, r = 0.04, blend = 0.02, mirror = "x" },
+		S.sphere{ bone = "paw_L", at = { 0.23, 0.04, 0.635 }, r = 0.038, blend = 0.02, mirror = "x" },
 		-- hind legs: thigh, shank back to the hock, hock bump, metatarsus forward to the paw
-		S.ellipsoid{ at = { 0.17, 0.66, -0.50 }, r = { 0.14, 0.30, 0.25 }, blend = 0.12, mirror = "x" },
-		S.cone{ a = { 0.19, 0.46, -0.58 }, b = { 0.19, 0.27, -0.80 }, r = 0.10, r2 = 0.07, blend = 0.06, mirror = "x" },
-		S.sphere{ at = { 0.19, 0.29, -0.83 }, r = 0.055, blend = 0.04, mirror = "x" },
-		S.cone{ a = { 0.19, 0.27, -0.80 }, b = { 0.19, 0.10, -0.70 }, r = 0.07, r2 = 0.075, blend = 0.04, mirror = "x" },
-		S.ellipsoid{ at = { 0.19, 0.06, -0.64 }, r = { 0.10, 0.06, 0.13 }, blend = 0.05, mirror = "x" },
-		S.sphere{ at = { 0.15, 0.045, -0.535 }, r = 0.034, blend = 0.02, mirror = "x" },
-		S.sphere{ at = { 0.19, 0.05, -0.525 }, r = 0.036, blend = 0.02, mirror = "x" },
-		S.sphere{ at = { 0.23, 0.045, -0.535 }, r = 0.034, blend = 0.02, mirror = "x" },
+		S.ellipsoid{ bone = "thigh_L", at = { 0.17, 0.66, -0.50 }, r = { 0.14, 0.30, 0.25 }, blend = 0.12, mirror = "x" },
+		S.cone{ bone = "shin_L", a = { 0.19, 0.46, -0.58 }, b = { 0.19, 0.27, -0.80 }, r = 0.10, r2 = 0.07, blend = 0.06, mirror = "x" },
+		S.sphere{ bone = "foot_L", at = { 0.19, 0.29, -0.83 }, r = 0.055, blend = 0.04, mirror = "x" },
+		S.cone{ bone = "foot_L", a = { 0.19, 0.27, -0.80 }, b = { 0.19, 0.10, -0.70 }, r = 0.07, r2 = 0.075, blend = 0.04, mirror = "x" },
+		S.ellipsoid{ bone = "foot_L", at = { 0.19, 0.06, -0.64 }, r = { 0.10, 0.06, 0.13 }, blend = 0.05, mirror = "x" },
+		S.sphere{ bone = "foot_L", at = { 0.15, 0.036, -0.535 }, r = 0.034, blend = 0.02, mirror = "x" },
+		S.sphere{ bone = "foot_L", at = { 0.19, 0.038, -0.525 }, r = 0.036, blend = 0.02, mirror = "x" },
+		S.sphere{ bone = "foot_L", at = { 0.23, 0.036, -0.535 }, r = 0.034, blend = 0.02, mirror = "x" },
 		-- belly tuck between chest and haunches
 		S.capsule{ a = { 0, 0.35, 0.08 }, b = { 0, 0.40, -0.32 }, r = 0.13, op = "sub", blend = 0.12 },
 		-- neck and a bigger, raised head
-		S.capsule{ a = { 0, 1.00, 0.46 }, b = { 0, 1.16, 0.74 }, r = 0.22, blend = 0.12 },
-		S.ellipsoid{ at = { 0, 1.24, 0.92 }, r = { 0.22, 0.20, 0.22 }, blend = 0.06 },
-		S.ellipsoid{ at = { 0, 1.33, 1.04 }, r = { 0.17, 0.055, 0.08 }, blend = 0.05 },               -- brow
-		S.box{ at = { 0, 1.15, 1.12 }, size = { 0.24, 0.18, 0.20 }, round = 0.07, blend = 0.06 },     -- boxy muzzle
-		S.ellipsoid{ at = { 0, 1.24, 1.12 }, r = { 0.07, 0.05, 0.12 }, blend = 0.05 },                -- nose bridge
-		S.ellipsoid{ at = { 0.06, 1.12, 1.20 }, r = { 0.075, 0.065, 0.065 }, blend = 0.03, mirror = "x" }, -- whisker pads
-		S.ellipsoid{ at = { 0, 1.04, 1.12 }, r = { 0.09, 0.055, 0.08 }, blend = 0.04 },               -- chin
-		S.ellipsoid{ at = { 0, 1.215, 1.235 }, r = { 0.06, 0.04, 0.035 }, blend = 0.02 },             -- nose leather
+		S.capsule{ bone = "neck", a = { 0, 1.00, 0.46 }, b = { 0, 1.16, 0.74 }, r = 0.22, blend = 0.12 },
+		S.ellipsoid{ bone = "head", at = { 0, 1.24, 0.92 }, r = { 0.22, 0.20, 0.22 }, blend = 0.06 },
+		S.ellipsoid{ bone = "head", at = { 0, 1.33, 1.04 }, r = { 0.17, 0.055, 0.08 }, blend = 0.05 },               -- brow
+		S.box{ bone = "head", at = { 0, 1.15, 1.12 }, size = { 0.24, 0.18, 0.20 }, round = 0.07, blend = 0.06 },     -- boxy muzzle
+		S.ellipsoid{ bone = "head", at = { 0, 1.24, 1.12 }, r = { 0.07, 0.05, 0.12 }, blend = 0.05 },                -- nose bridge
+		S.ellipsoid{ bone = "head", at = { 0.06, 1.12, 1.20 }, r = { 0.075, 0.065, 0.065 }, blend = 0.03, mirror = "x" }, -- whisker pads
+		S.ellipsoid{ bone = "head", at = { 0, 1.04, 1.12 }, r = { 0.09, 0.055, 0.08 }, blend = 0.04 },               -- chin
+		S.ellipsoid{ bone = "head", at = { 0, 1.215, 1.235 }, r = { 0.06, 0.04, 0.035 }, blend = 0.02 },             -- nose leather
 		S.ellipsoid{ at = { 0.085, 1.28, 1.125 }, r = { 0.036, 0.018, 0.02 }, rot = { 0, 0, -12 }, op = "sub", blend = 0.008, mirror = "x" }, -- eye sockets
 		-- mane: around the head, flowing back over the shoulders and down the chest
-		S.ellipsoid{ at = { 0, 1.10, 0.66 }, r = { 0.37, 0.38, 0.32 }, blend = 0.08, mat = mane,
+		S.ellipsoid{ bone = "neck", at = { 0, 1.10, 0.66 }, r = { 0.37, 0.38, 0.32 }, blend = 0.08, mat = mane,
 			noise = { amp = 0.08, size = 0.14, kind = "strands", octaves = 2, seed = 2 } },
-		S.ellipsoid{ at = { 0, 1.02, 0.46 }, r = { 0.30, 0.30, 0.26 }, blend = 0.1, mat = mane,
+		S.ellipsoid{ bone = "chest", at = { 0, 1.02, 0.46 }, r = { 0.30, 0.30, 0.26 }, blend = 0.1, mat = mane,
 			noise = { amp = 0.06, size = 0.13, kind = "strands", octaves = 2, seed = 3 } },
-		S.ellipsoid{ at = { 0, 0.94, 0.66 }, r = { 0.24, 0.22, 0.2 }, blend = 0.1, mat = mane,
+		S.ellipsoid{ bone = "chest", at = { 0, 0.94, 0.66 }, r = { 0.24, 0.22, 0.2 }, blend = 0.1, mat = mane,
 			noise = { amp = 0.05, size = 0.1, kind = "strands", octaves = 2, seed = 5 } },
 		-- ears on top of the skull, in front of the mane
-		S.ellipsoid{ at = { 0.155, 1.425, 0.97 }, r = { 0.062, 0.062, 0.032 }, rot = { -15, 0, -20 }, blend = 0.025, mirror = "x" },
+		S.ellipsoid{ bone = "head", at = { 0.155, 1.425, 0.97 }, r = { 0.062, 0.062, 0.032 }, rot = { -15, 0, -20 }, blend = 0.025, mirror = "x" },
 		-- tail: thick base, a gentle S, a big tapered tuft
-		S.cone{ a = { 0, 0.98, -0.66 }, b = { 0, 0.80, -1.00 }, r = 0.06, r2 = 0.045, blend = 0.06 },
-		S.cone{ a = { 0, 0.80, -1.00 }, b = { 0, 0.55, -1.13 }, r = 0.045, r2 = 0.036, blend = 0.03 },
-		S.cone{ a = { 0, 0.55, -1.13 }, b = { 0, 0.43, -1.30 }, r = 0.036, r2 = 0.032, blend = 0.03 },
-		S.ellipsoid{ at = { 0, 0.41, -1.38 }, r = { 0.06, 0.06, 0.11 }, rot = { 25, 0, 0 }, blend = 0.03, mat = mane,
+		S.cone{ bone = "tail1", a = { 0, 0.98, -0.66 }, b = { 0, 0.80, -1.00 }, r = 0.06, r2 = 0.045, blend = 0.06 },
+		S.cone{ bone = "tail2", a = { 0, 0.80, -1.00 }, b = { 0, 0.55, -1.13 }, r = 0.045, r2 = 0.036, blend = 0.03 },
+		S.cone{ bone = "tail3", a = { 0, 0.55, -1.13 }, b = { 0, 0.43, -1.30 }, r = 0.036, r2 = 0.032, blend = 0.03 },
+		S.ellipsoid{ bone = "tail4", at = { 0, 0.41, -1.38 }, r = { 0.06, 0.06, 0.11 }, rot = { 25, 0, 0 }, blend = 0.03, mat = mane,
 			noise = { amp = 0.03, size = 0.04, kind = "strands", seed = 7 } },
 		-- colour: soft (blend) for big areas: darker back, light belly, lighter mane around the face, face mask;
 		-- hard (no blend) for small crisp details: ears, nose, eyes

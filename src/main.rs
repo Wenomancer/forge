@@ -150,11 +150,13 @@ enum Cmd {
         #[arg(long, default_value_t = 8)]
         frames: u32,
         /// Size of each frame in pixels
-        #[arg(long, default_value_t = 320)]
+        #[arg(long, default_value_t = 240)]
         size: u32,
-        #[arg(long, default_value = "iso")]
-        view: String,
-        /// Orbit angle around Y in degrees; overrides --view
+        /// One row per view (front, back, side, otherside, top, iso, isoback); flat views get a ground
+        /// line, every view gets the contact markers (green = planted, orange = lifted)
+        #[arg(long, default_value = "side,iso")]
+        views: String,
+        /// Orbit angle around Y in degrees; overrides --views with a single view
         #[arg(long)]
         yaw: Option<f32>,
         #[arg(long, default_value_t = 20.0)]
@@ -265,6 +267,31 @@ fn summary_lines(r: &check::Report, extra: &str) -> Vec<String> {
         v.push(format!("WARNINGS: {}", r.warnings.len()));
     }
     v
+}
+
+/// The lowest vertex of a pose and what it belongs to ('part' or 'part' (bone 'x') for skinned parts).
+fn lowest_point(b: &build::Built, pose: &[glam::Mat4]) -> (glam::Vec3, String) {
+    let mut nodes = Vec::new();
+    build::flat_nodes(&b.root, &mut nodes);
+    let mut best = (glam::Vec3::splat(f32::MAX), String::new());
+    for (pi, part) in b.parts.iter().enumerate() {
+        for s in &part.subs {
+            let m = b.sub_world(pi, s, pose);
+            for (v, p) in m.pos.iter().enumerate() {
+                if p.y < best.0.y {
+                    let bone = part.skin.as_ref().and_then(|sk| {
+                        let j = sk.joints.get(s.joints.get(v)?[0] as usize)?;
+                        nodes.iter().find(|n| n.id == *j).map(|n| n.name.clone())
+                    });
+                    best = (*p, match bone {
+                        Some(bn) => format!("'{}' (bone '{bn}')", part.path),
+                        None => format!("'{}'", part.path),
+                    });
+                }
+            }
+        }
+    }
+    best
 }
 
 fn main() {
@@ -380,7 +407,7 @@ fn run() -> Result<()> {
             img.save(&png)?;
             println!("{}", json!({"render": png, "ms": t.elapsed().as_millis()}));
         }
-        Cmd::Anim { scene, clip, frames, size, view, yaw, pitch, mode, video, gif, vsize, out } => {
+        Cmd::Anim { scene, clip, frames, size, views, yaw, pitch, mode, video, gif, vsize, out } => {
             let l = load(&scene)?;
             let b = &l.built;
             let ci = b.clip_index(clip.as_deref())?;
@@ -398,7 +425,14 @@ fn run() -> Result<()> {
                     });
                     let ground = rest.map(|r| r.0.y.min(0.0)).unwrap_or(0.0);
                     if lo.y < ground - 0.005 && warnings.len() < 5 {
-                        warnings.push(format!("t={tm:.2}s: goes {:.3} m below the ground", ground - lo.y));
+                        let (p, what) = lowest_point(b, &b.pose(ci, tm));
+                        warnings.push(format!(
+                            "t={tm:.2}s: {what} goes {:.3} m below the ground at ({:.2}, {:.2}, {:.2})",
+                            ground - lo.y,
+                            p.x,
+                            p.y,
+                            p.z
+                        ));
                     }
                 }
             }
@@ -406,30 +440,63 @@ fn run() -> Result<()> {
             warnings.extend(mot.warnings.iter().cloned());
             let rd = render::Renderer::new()?;
             let opts = render::Opts { mode: mode_id(&mode)?, wire: false, grid: true, exposure: 1.0, transparent: None };
-            let cam_for = |sc: &render::SceneGpu, aspect: f32| -> Result<render::Camera> {
-                Ok(match yaw {
-                    Some(y) => render::orbit_cam(sc.bmin, sc.bmax, y, pitch, aspect, 1.0),
-                    None => render::named_view(&view, sc.bmin, sc.bmax, aspect)?.cam,
-                })
+            let view_list: Vec<String> = match yaw {
+                Some(y) => vec![format!("yaw:{y}")],
+                None => views.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect(),
             };
+            if view_list.is_empty() {
+                bail!("--views needs at least one view");
+            }
+            // (camera, label, flat side view that gets a ground line)
+            let cam_for = |name: &str, sc: &render::SceneGpu, aspect: f32| -> Result<(render::Camera, String, bool)> {
+                if let Some(y) = name.strip_prefix("yaw:") {
+                    let y: f32 = y.parse()?;
+                    return Ok((render::orbit_cam(sc.bmin, sc.bmax, y, pitch, aspect, 1.0), format!("YAW {y:.0}"), false));
+                }
+                let nv = render::named_view(name, sc.bmin, sc.bmax, aspect)?;
+                Ok((nv.cam, nv.label.split(' ').next().unwrap_or("").to_string(), matches!(name, "front" | "back" | "side" | "otherside")))
+            };
+            let mut nodes = Vec::new();
+            build::flat_nodes(&b.root, &mut nodes);
+            let contacts: Vec<usize> = nodes.iter().filter(|x| x.contact).map(|x| x.id).collect();
+            let ground = rest.map(|r| r.0.y.min(0.0)).unwrap_or(0.0);
             let n = frames.clamp(1, 24);
             let mut tiles = Vec::new();
-            for k in 0..n {
-                let tm = if n == 1 { 0.0 } else if c.looping { c.length * k as f32 / n as f32 } else { c.length * k as f32 / (n - 1) as f32 };
-                let sc = rd.upload_with(b, &b.pose(ci, tm), union);
-                tiles.push((rd.render(&sc, &cam_for(&sc, 1.0)?, size, size, &opts)?, format!("T={tm:.2}S")));
+            for vname in &view_list {
+                for k in 0..n {
+                    let tm = if n == 1 { 0.0 } else if c.looping { c.length * k as f32 / n as f32 } else { c.length * k as f32 / (n - 1) as f32 };
+                    let pose = b.pose(ci, tm);
+                    let sc = rd.upload_with(b, &pose, union);
+                    let (cam, label, flat) = cam_for(vname, &sc, 1.0)?;
+                    let mut img = rd.render(&sc, &cam, size, size, &opts)?;
+                    if flat {
+                        let cc = (sc.bmin + sc.bmax) * 0.5;
+                        if let Some(g) = render::project(&cam, glam::Vec3::new(cc.x, ground, cc.z), size, size) {
+                            sheet::hline(&mut img, g.y, [230, 60, 60]);
+                        }
+                    }
+                    for &cid in &contacts {
+                        let p = pose[b.node_slot(cid)].transform_point3(glam::Vec3::ZERO);
+                        if let Some(q) = render::project(&cam, p, size, size) {
+                            let col = if p.y <= ground + 0.002 { [60, 210, 90] } else { [245, 160, 40] };
+                            sheet::dot(&mut img, q.x, q.y, (size as f32 / 90.0).max(2.5), col);
+                        }
+                    }
+                    tiles.push((img, format!("{label} T={tm:.2}S")));
+                }
             }
             let dir = out_dir(&scene, &out)?;
-            let cols = if n <= 6 { n } else { n.div_ceil(2) };
+            let cols = if view_list.len() > 1 || n <= 6 { n } else { n.div_ceil(2) };
             let footer = vec![format!(
-                "{} / CLIP {}  {:.2}S{}  {} TRACKS  {} FRAMES @ {:.0} FPS",
+                "{} / CLIP {}  {:.2}S{}  {} TRACKS  {} FRAMES @ {:.0} FPS{}",
                 b.name.to_uppercase(),
                 c.name.to_uppercase(),
                 c.length,
                 if c.looping { " LOOP" } else { "" },
                 c.channels.len(),
                 c.times.len(),
-                if c.length > 0.0 { (c.times.len() - 1) as f32 / c.length } else { 0.0 }
+                if c.length > 0.0 { (c.times.len() - 1) as f32 / c.length } else { 0.0 },
+                if contacts.is_empty() { String::new() } else { "  DOTS: GREEN PLANTED, ORANGE LIFTED".to_string() }
             )];
             let img = sheet::compose(&tiles, cols, &footer);
             let png = dir.join(format!("{}.{}.strip.png", stem(&scene), c.name));
@@ -444,7 +511,7 @@ fn run() -> Result<()> {
                 let mut res = Ok(());
                 for (k, &tm) in c.times.iter().take(count.max(1)).enumerate() {
                     let sc = rd.upload_with(b, &b.pose(ci, tm), union);
-                    match cam_for(&sc, 1.0).and_then(|cam| rd.render(&sc, &cam, vsize, vsize, &opts)) {
+                    match cam_for(view_list.last().unwrap(), &sc, 1.0).and_then(|(cam, _, _)| rd.render(&sc, &cam, vsize, vsize, &opts)) {
                         Ok(img) => img.save(tmp.join(format!("f{k:04}.png")))?,
                         Err(e) => {
                             res = Err(e);
@@ -464,7 +531,8 @@ fn run() -> Result<()> {
                 serde_json::to_string_pretty(&json!({
                     "strip": png, "video": vid, "clip": c.name, "length": ((c.length as f64) * 1000.0).round() / 1000.0, "loop": c.looping,
                     "ms": {"script": l.ms_script, "build": l.ms_build, "render": t.elapsed().as_millis()},
-                    "moving": mot.moving, "warnings": warnings, "clips": clip_summary(b),
+                    "moving": mot.moving, "warnings": warnings, "feet": mot.feet, "bob_m": mot.bob_m,
+                    "speed": c.speed.to_array(), "clips": clip_summary(b),
                 }))?
             );
         }
@@ -579,7 +647,7 @@ fn run() -> Result<()> {
                 }
                 None => (0.0, false),
             };
-            let atlas_json = json!({
+            let mut atlas_json = json!({
                 "image": png.file_name().map(|s| s.to_string_lossy().to_string()),
                 "frame": [size, size], "cols": cols, "rows": rows,
                 "pivot_px": [(pivot_px[0] * 10.0).round() / 10.0, (pivot_px[1] * 10.0).round() / 10.0],
@@ -590,6 +658,14 @@ fn run() -> Result<()> {
                 "rows_info": angles.iter().enumerate().map(|(r, &a)| json!({"row": r, "facing": facing(a), "angle": a.rem_euclid(360.0)})).collect::<Vec<_>>(),
                 "note": "row = facing on screen (S = towards the viewer, E = screen right); column = frame; pivot_px = where the model's origin (feet) lands in every frame",
             });
+            if let Some(ci) = ci {
+                let sp = b.clips[ci].speed.length();
+                if sp > 0.0 {
+                    // an in-place walk/run: move the sprite at this ground speed so the feet do not slide
+                    atlas_json["speed_m_per_s"] = json!((sp * 1000.0).round() / 1000.0);
+                    atlas_json["speed_px_per_s_side"] = json!((sp / (2.0 * half / size as f32) * 10.0).round() / 10.0);
+                }
+            }
             let jpath = dir.join(format!("{base}.sprites.json"));
             std::fs::write(&jpath, serde_json::to_string_pretty(&atlas_json)?)?;
             println!(

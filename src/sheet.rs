@@ -85,6 +85,39 @@ pub fn draw_text(img: &mut RgbaImage, x: i32, y: i32, s: &str, scale: u32, color
     }
 }
 
+/// A horizontal line across the image at row `y`, blended at 70%.
+pub fn hline(img: &mut RgbaImage, y: f32, color: [u8; 3]) {
+    let yi = y.round() as i64;
+    if yi < 0 || yi >= img.height() as i64 {
+        return;
+    }
+    for x in 0..img.width() {
+        let p = img.get_pixel_mut(x, yi as u32);
+        for k in 0..3 {
+            p[k] = (p[k] as f32 * 0.3 + color[k] as f32 * 0.7) as u8;
+        }
+    }
+}
+
+/// A filled dot with a dark outline.
+pub fn dot(img: &mut RgbaImage, x: f32, y: f32, r: f32, color: [u8; 3]) {
+    let (w, h) = (img.width() as i64, img.height() as i64);
+    let ro = r + 1.5;
+    for py in (y - ro).floor() as i64..=(y + ro).ceil() as i64 {
+        for px in (x - ro).floor() as i64..=(x + ro).ceil() as i64 {
+            if px < 0 || py < 0 || px >= w || py >= h {
+                continue;
+            }
+            let d = ((px as f32 - x).powi(2) + (py as f32 - y).powi(2)).sqrt();
+            if d <= r {
+                img.put_pixel(px as u32, py as u32, Rgba([color[0], color[1], color[2], 255]));
+            } else if d <= ro {
+                img.put_pixel(px as u32, py as u32, Rgba([20, 20, 20, 255]));
+            }
+        }
+    }
+}
+
 /// Label with a dark backing box in the top-left corner of a tile.
 pub fn label(img: &mut RgbaImage, x: u32, y: u32, s: &str, scale: u32) {
     let tw = text_width(s, scale) + 6 * scale;

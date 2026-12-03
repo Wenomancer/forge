@@ -354,6 +354,31 @@ group = ctor("group", {}, function(p)
 	return make_node(p, { kind = "group" })
 end)
 
+-- bone{ name =, at = (from the parent bone), children... }: a skeleton joint (glTF skin joint)
+bone = ctor("bone", {}, function(p)
+	if type(p.name) ~= "string" then
+		fail("a bone needs a name (sculpt parts refer to it with bone = '...')")
+	end
+	local n = make_node(p, { kind = "group" })
+	for _, c in ipairs(n.children) do
+		if c.geo.kind ~= "group" then
+			fail("a bone can only hold other bones or contact markers, not geometry")
+		end
+	end
+	n.bone = true
+	return n
+end)
+
+-- contact{ name =, at = }: a foot contact point (where a paw/foot touches the ground)
+contact = ctor("contact", {}, function(p)
+	local n = make_node(p, { kind = "group" })
+	if #n.children > 0 then
+		fail("a contact marker cannot have children")
+	end
+	n.contact = true
+	return n
+end)
+
 box = ctor("box", { size = true, bevel = true, bseg = true }, function(p)
 	return make_node(p, {
 		kind = "box",
@@ -482,7 +507,7 @@ end)
 
 -- ------------------------------------------------------------ sculpt (signed distance fields)
 
-local PART_COMMON = { at = true, rot = true, op = true, blend = true, mat = true, mirror = true, noise = true }
+local PART_COMMON = { at = true, rot = true, op = true, blend = true, mat = true, mirror = true, noise = true, bone = true }
 
 -- noise = 0.01 (amplitude, m) or { amp = 0.01, size = 0.05, kind = "bumps" | "ridged" | "strands", octaves = 3, seed = 0 }
 local function noise_desc(v, where)
@@ -532,7 +557,7 @@ local function part_ctor(shape, allowed, build)
 					table.sort(names)
 					fail(
 						"unknown parameter '" .. tostring(k) .. "' (allowed: " .. table.concat(names, ", ")
-							.. "; common: at, rot, op, blend, mat, mirror, noise)"
+							.. "; common: at, rot, op, blend, mat, mirror, noise, bone)"
 					)
 				end
 			end
@@ -550,6 +575,12 @@ local function part_ctor(shape, allowed, build)
 			part.blend = num(p.blend, 0, "blend", 0)
 			part.mat = matref(p.mat)
 			part.noise = noise_desc(p.noise, "noise")
+			if p.bone ~= nil then
+				if type(p.bone) ~= "string" then
+					fail("'bone' must be a bone name")
+				end
+				part.bone = p.bone
+			end
 			if p.mirror ~= nil then
 				if p.mirror ~= "x" and p.mirror ~= "y" and p.mirror ~= "z" then
 					fail("'mirror' must be 'x', 'y' or 'z'")
@@ -616,7 +647,7 @@ S = {
 	end),
 }
 
-sculpt = ctor("sculpt", { voxel = true, parts = true, refine = true, tris = true, noise = true }, function(p)
+sculpt = ctor("sculpt", { voxel = true, parts = true, refine = true, tris = true, noise = true, skin = true, bone = true }, function(p)
 	local parts = {}
 	local n = make_node(p, { kind = "group" }, parts)
 	if p.parts ~= nil then
@@ -635,6 +666,18 @@ sculpt = ctor("sculpt", { voxel = true, parts = true, refine = true, tris = true
 	}
 	if n.geo.noise ~= nil and n.geo.noise.kind == "strands" then
 		fail("noise kind 'strands' only works on a part (tufts grow from the part's centre)")
+	end
+	if p.skin ~= nil then
+		if type(p.skin) ~= "string" then
+			fail("'skin' must be the name of the skeleton's root bone (e.g. skin = 'hips')")
+		end
+		n.geo.skin = p.skin
+	end
+	if p.bone ~= nil then
+		if type(p.bone) ~= "string" or p.skin == nil then
+			fail("'bone' (default bone for parts without one) needs skin = '<root bone>'")
+		end
+		n.geo.bone = p.bone
 	end
 	return n
 end)
@@ -946,8 +989,8 @@ function clip(p)
 	end
 	local ok, res = pcall(function()
 		for k in pairs(p) do
-			if type(k) == "string" and k ~= "name" and k ~= "length" and k ~= "loop" and k ~= "fps" then
-				fail("unknown parameter '" .. k .. "' (allowed: name, length, loop, fps; tracks go in the list part)")
+			if type(k) == "string" and k ~= "name" and k ~= "length" and k ~= "loop" and k ~= "fps" and k ~= "speed" then
+				fail("unknown parameter '" .. k .. "' (allowed: name, length, loop, fps, speed; tracks go in the list part)")
 			end
 		end
 		if type(p.name) ~= "string" then
@@ -1009,6 +1052,9 @@ function clip(p)
 			end
 		end
 		local c = { name = p.name, length = length, ["loop"] = bool(p.loop, false, "loop"), times = times, channels = channels }
+		if p.speed ~= nil then
+			c.speed = v3(p.speed, nil, "speed")
+		end
 		table.insert(CLIPS, c)
 		return c
 	end)
@@ -1016,6 +1062,319 @@ function clip(p)
 		error("clip: " .. tostring(res), 2)
 	end
 	return nil
+end
+
+-- ------------------------------------------------------------ rigs
+
+local RIGS = {}
+
+local function pt3(v, name)
+	local r = v3(v, nil, name)
+	return { r[1], r[2], r[3] }
+end
+
+local function rel(a, b)
+	return { a[1] - b[1], a[2] - b[2], a[3] - b[3] }
+end
+
+local function side_pts(list, sx, name)
+	if type(list) ~= "table" or #list ~= 4 then
+		fail(name .. " must be 4 points { root joint, middle joint, end joint, toe on the ground }")
+	end
+	local out = {}
+	for i = 1, 4 do
+		local q = pt3(list[i], name .. " point " .. i)
+		out[i] = { q[1] * sx, q[2], q[3] }
+	end
+	return out
+end
+
+-- quadruped{ hips =, spine =, chest =, neck =, head =, tail = { p1, p2, ... },
+--            front = { shoulder, elbow, wrist, toe }, hind = { hip, knee, hock, toe } }
+-- World positions (m) of the joints, legs given for the left side (+X) and mirrored. `toe` is the point
+-- of the paw that touches the ground. Returns the root bone "hips": put it in the top group (no offset)
+-- and give the body sculpt skin = "hips". Bones: hips, spine, chest, neck, head, tail1..n,
+-- upperarm_L/R, forearm_L/R, paw_L/R, thigh_L/R, shin_L/R, foot_L/R; contacts contact_front_L/R, contact_hind_L/R.
+function quadruped(p)
+	if type(p) ~= "table" then
+		error("quadruped: expected a table", 2)
+	end
+	local ok, res = pcall(function()
+		local allowed = { hips = true, spine = true, chest = true, neck = true, head = true, tail = true, front = true, hind = true }
+		for k in pairs(p) do
+			if not allowed[k] then
+				fail("unknown parameter '" .. tostring(k) .. "' (hips, spine, chest, neck, head, tail, front, hind)")
+			end
+		end
+		local H, SP, C, N, HD = pt3(p.hips, "hips"), pt3(p.spine, "spine"), pt3(p.chest, "chest"), pt3(p.neck, "neck"), pt3(p.head, "head")
+		local legs = {}
+		local function leg(kind, side, sx, parent)
+			local P = side_pts(kind == "front" and p.front or p.hind, sx, kind)
+			local names = kind == "front" and { "upperarm", "forearm", "paw" } or { "thigh", "shin", "foot" }
+			local b3 = bone{ name = names[3] .. side, at = rel(P[3], P[2]), contact{ name = "contact_" .. kind .. side, at = rel(P[4], P[3]) } }
+			local b2 = bone{ name = names[2] .. side, at = rel(P[2], P[1]), b3 }
+			local b1 = bone{ name = names[1] .. side, at = rel(P[1], parent), b2 }
+			table.insert(legs, { key = kind .. side, bones = { names[1] .. side, names[2] .. side, names[3] .. side }, P = P })
+			return b1
+		end
+		local head = bone{ name = "head", at = rel(HD, N) }
+		local neck = bone{ name = "neck", at = rel(N, C), head }
+		local chest = bone{ name = "chest", at = rel(C, SP), neck, leg("front", "_L", 1, C), leg("front", "_R", -1, C) }
+		local spine = bone{ name = "spine", at = rel(SP, H), chest }
+		local kids = { spine, leg("hind", "_L", 1, H), leg("hind", "_R", -1, H) }
+		local tails = {}
+		if p.tail ~= nil then
+			if type(p.tail) ~= "table" or #p.tail < 1 then
+				fail("tail must be a list of points from the base to the tip")
+			end
+			local pts = {}
+			for i, q in ipairs(p.tail) do
+				pts[i] = pt3(q, "tail point " .. i)
+			end
+			local node = nil
+			for i = #pts, 1, -1 do
+				local parent = (i == 1) and H or pts[i - 1]
+				local args = { name = "tail" .. i, at = rel(pts[i], parent) }
+				if node then
+					args[1] = node
+				end
+				node = bone(args)
+				tails[i] = "tail" .. i
+			end
+			table.insert(kids, node)
+		end
+		kids.name = "hips"
+		kids.at = H
+		local root = bone(kids)
+		RIGS[root] = { hips = H, legs = legs, tail = tails }
+		return root
+	end)
+	if not ok then
+		error("quadruped: " .. tostring(res), 2)
+	end
+	return res
+end
+
+local atan2 = math.atan2 or function(y, x)
+	return math.atan(y, x)
+end
+
+local function wrap(a)
+	while a > math.pi do
+		a = a - 2 * math.pi
+	end
+	while a < -math.pi do
+		a = a + 2 * math.pi
+	end
+	return a
+end
+
+-- walk{ rig = <quadruped root>, name = "walk", length = 1.2, stride = 0.35, lift = 0.07, duty = 0.62, bob = 0.012,
+--       center = 0.5, roll = 20, curl = { front = 60, hind = 35 }, nod = 2, sway = 6,
+--       phase = { hind_L = 0, front_L = 0.25, hind_R = 0.5, front_R = 0.75 } }
+-- An in-place walk cycle: each paw is planted for `duty` of the cycle and slides back `stride` metres
+-- under the body, then swings forward lifted `lift` m. Legs follow by two-bone IK in the side plane with
+-- the paw level. Near the end of the stance the heel lifts by `roll` degrees (the paw turns about its toe,
+-- so the toe stays put), and in the swing the paw folds by `curl` degrees (toes trailing) and opens again
+-- before it lands; `roll`/`curl` are a number or { front =, hind = }. When a leg cannot reach, the heel
+-- lifts further.
+-- `center` places the stance: 0 = around the paw's rest position, 1 = paw centred under the shoulder/hip.
+-- `phase` = when each paw touches down (fraction of the cycle); the default is a lateral-sequence walk.
+-- The clip's `speed` is the ground speed the game should move the animal at.
+function walk(p)
+	if type(p) ~= "table" then
+		error("walk: expected a table", 2)
+	end
+	local ok, res = pcall(function()
+		local allowed = { rig = true, name = true, length = true, stride = true, lift = true, duty = true, bob = true, nod = true, sway = true, phase = true, fps = true, center = true, roll = true, curl = true }
+		for k in pairs(p) do
+			if not allowed[k] then
+				fail("unknown parameter '" .. tostring(k) .. "' (rig, name, length, stride, lift, duty, bob, center, roll, curl, nod, sway, phase, fps)")
+			end
+		end
+		local function per_leg(v, df, dh, name)
+			if v == nil then
+				return { front = df, hind = dh }
+			end
+			if type(v) == "number" then
+				return { front = v, hind = v }
+			end
+			if type(v) ~= "table" then
+				fail(name .. " must be a number (degrees) or { front =, hind = }")
+			end
+			return { front = num(v.front, df, name .. ".front"), hind = num(v.hind, dh, name .. ".hind") }
+		end
+		local roll = per_leg(p.roll, 20, 20, "roll")
+		local curl = per_leg(p.curl, 60, 35, "curl")
+		local info = RIGS[p.rig]
+		if info == nil then
+			fail("'rig' must be the bone returned by quadruped{}")
+		end
+		local T = num(p.length, 1.2, "length", 0.05)
+		local stride = num(p.stride, 0.35, "stride", 0)
+		local center = num(p.center, 0.5, "center", 0)
+		local lift = num(p.lift, 0.07, "lift", 0)
+		local duty = num(p.duty, 0.62, "duty", 0.05)
+		if duty >= 0.95 then
+			fail("duty must be below 0.95 (time a paw is planted, as a fraction of the cycle)")
+		end
+		local bob = num(p.bob, 0.012, "bob", 0)
+		local nod = num(p.nod, 2, "nod")
+		local sway = num(p.sway, 6, "sway")
+		local phase = { hind_L = 0, front_L = 0.25, hind_R = 0.5, front_R = 0.75 }
+		if p.phase ~= nil then
+			for k, v in pairs(p.phase) do
+				if phase[k] == nil then
+					fail("phase keys are hind_L, front_L, hind_R, front_R")
+				end
+				phase[k] = num(v, nil, "phase." .. k)
+			end
+		end
+		local function bobv(t)
+			return -bob * math.cos(4 * math.pi * t / T)
+		end
+		local cache = {}
+		-- returns the three bone angles (deg) and how far the end joint misses its target (m)
+		local function solve_with(leg, t, strd)
+			local P1, P2, P3, P4 = leg.P[1], leg.P[2], leg.P[3], leg.P[4]
+			-- stance centre: between the rest paw (0) and the point under the shoulder/hip (1)
+			local cz = P4[3] + center * (P1[3] - P4[3])
+			local u = (t / T - phase[leg.key]) % 1
+			local kind = string.sub(leg.key, 1, 5) == "front" and "front" or "hind"
+			local ro, cu = math.rad(roll[kind]), math.rad(curl[kind])
+			local ty, tz, plan
+			if u < duty then
+				tz = cz + strd * (0.5 - u / duty)
+				ty = P4[2]
+				local q = math.clamp((u / duty - 0.7) / 0.3, 0, 1)
+				plan = ro * q * q * (3 - 2 * q)
+			else
+				local s = (u - duty) / (1 - duty)
+				tz = cz - strd * 0.5 + strd * s * s * (3 - 2 * s)
+				ty = P4[2] + lift * math.sin(math.pi * s)
+				plan = cu * math.sin(math.pi * s ^ 0.6) + ro * (1 - s) ^ 2
+			end
+			local Sy, Sz = P1[2] + bobv(t), P1[3]
+			local l1 = math.sqrt((P2[2] - P1[2]) ^ 2 + (P2[3] - P1[3]) ^ 2)
+			local l2 = math.sqrt((P3[2] - P2[2]) ^ 2 + (P3[3] - P2[3]) ^ 2)
+			local reach = (l1 + l2) * 0.9995
+			-- end joint = toe + (rest toe->joint vector) turned by tilt; tilt 0 keeps the paw level
+			local vy, vz = P3[2] - P4[2], P3[3] - P4[3]
+			local function joint(th)
+				local c, s = math.cos(th), math.sin(th)
+				return ty + vy * c - vz * s, tz + vy * s + vz * c
+			end
+			local function far(th)
+				local y, z = joint(th)
+				return math.sqrt((y - Sy) ^ 2 + (z - Sz) ^ 2)
+			end
+			local tilt = plan
+			if far(plan) > reach then
+				local best = nil
+				for k = 1, 80 do
+					for _, sg in ipairs({ 1, -1 }) do
+						local th = plan + sg * math.rad(k)
+						if best == nil and far(th) <= reach then
+							best = th
+						end
+					end
+				end
+				if best then
+					tilt = best
+				else
+					local m, mv = plan, far(plan)
+					for k = -80, 80 do
+						local v = far(plan + math.rad(k))
+						if v < mv then
+							m, mv = plan + math.rad(k), v
+						end
+					end
+					tilt = m
+				end
+			end
+			local Wy, Wz = joint(tilt)
+			local dy, dz = Wy - Sy, Wz - Sz
+			local miss = math.max(0, math.sqrt(dy * dy + dz * dz) - reach)
+			local d = math.clamp(math.sqrt(dy * dy + dz * dz), math.abs(l1 - l2) + 1e-4, reach)
+			local A = math.acos(math.clamp((l1 * l1 + d * d - l2 * l2) / (2 * l1 * d), -1, 1))
+			local cr = (P3[2] - P1[2]) * (P2[3] - P1[3]) - (P3[3] - P1[3]) * (P2[2] - P1[2])
+			local aE = atan2(dz, dy) + ((cr >= 0) and A or -A)
+			local Ey, Ez = Sy + l1 * math.cos(aE), Sz + l1 * math.sin(aE)
+			local phi1 = wrap(aE - atan2(P2[3] - P1[3], P2[2] - P1[2]))
+			local phi2 = wrap(atan2(Wz - Ez, Wy - Ey) - atan2(P3[3] - P2[3], P3[2] - P2[2]) - phi1)
+			return { math.deg(phi1), math.deg(phi2), math.deg(tilt - (phi1 + phi2)) }, miss
+		end
+		-- the stride must be reachable by every leg over the whole cycle
+		local function worst_miss(strd)
+			local w, wl = 0, nil
+			for _, leg in ipairs(info.legs) do
+				for k = 0, 59 do
+					local _, m = solve_with(leg, T * k / 60, strd)
+					if m > w then
+						w, wl = m, leg.key
+					end
+				end
+			end
+			return w, wl
+		end
+		local miss, bad = worst_miss(stride)
+		if miss > 0.001 then
+			local lo, hi = 0, stride
+			for _ = 1, 20 do
+				local mid = (lo + hi) / 2
+				if worst_miss(mid) > 0.001 then
+					hi = mid
+				else
+					lo = mid
+				end
+			end
+			fail(string.format(
+				"stride %.3f is too long: leg '%s' misses its paw target by %.3f m even with the heel lifted. "
+					.. "Use stride <= %.2f, a larger center (stance under the hip/shoulder), less bob, or longer legs.",
+				stride, bad, miss, math.floor(lo * 100) / 100
+			))
+		end
+		local function solve(leg, t)
+			local key = leg.key .. string.format("%.6f", t)
+			if cache[key] == nil then
+				cache[key] = (solve_with(leg, t, stride))
+			end
+			return cache[key]
+		end
+		local H = info.hips
+		local spec = { name = p.name or "walk", length = T, loop = true, speed = { 0, 0, stride / (duty * T) } }
+		if p.fps ~= nil then
+			spec.fps = p.fps
+		end
+		table.insert(spec, { node = "hips", pos = function(t)
+			return { H[1], H[2] + bobv(t), H[3] }
+		end })
+		for _, leg in ipairs(info.legs) do
+			for k = 1, 3 do
+				table.insert(spec, { node = leg.bones[k], rot = function(t)
+					return { solve(leg, t)[k], 0, 0 }
+				end })
+			end
+		end
+		if nod ~= 0 then
+			table.insert(spec, { node = "neck", rot = function(t)
+				return { nod * math.sin(4 * math.pi * t / T + 0.6), 0, 0 }
+			end })
+		end
+		if sway ~= 0 then
+			for i, name in ipairs(info.tail) do
+				table.insert(spec, { node = name, rot = function(t)
+					return { 0, sway * math.sin(2 * math.pi * t / T - 0.7 * i), 0 }
+				end })
+			end
+		end
+		clip(spec)
+		return nil
+	end)
+	if not ok then
+		error("walk: " .. tostring(res), 2)
+	end
+	return res
 end
 
 -- ------------------------------------------------------------ finalize (called by forge)

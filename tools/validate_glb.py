@@ -24,7 +24,7 @@ def main(path):
         if v["byteOffset"] + v["byteLength"] > len(bin_) or v["byteOffset"] % 4:
             errs.append(f"bufferView {i} out of range or misaligned")
     comp = {5126: ("f", 4), 5123: ("H", 2), 5125: ("I", 4)}
-    ncomp = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4}
+    ncomp = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4, "MAT4": 16}
     def read(ai):
         a = doc["accessors"][ai]
         v = views[a["bufferView"]]
@@ -35,6 +35,7 @@ def main(path):
             return []
         return struct.unpack_from("<" + fmt * n, bin_, v["byteOffset"])
     tris = 0
+    skinned_prims = []
     for mi, m in enumerate(doc.get("meshes", [])):
         for pi, p in enumerate(m["primitives"]):
             pa = doc["accessors"][p["attributes"]["POSITION"]]
@@ -51,6 +52,19 @@ def main(path):
                     break
             if "TEXCOORD_0" in p["attributes"] and doc["accessors"][p["attributes"]["TEXCOORD_0"]]["count"] != pa["count"]:
                 errs.append(f"mesh {mi} prim {pi}: uv count mismatch")
+            if "JOINTS_0" in p["attributes"] or "WEIGHTS_0" in p["attributes"]:
+                ja, wa = p["attributes"].get("JOINTS_0"), p["attributes"].get("WEIGHTS_0")
+                if ja is None or wa is None:
+                    errs.append(f"mesh {mi} prim {pi}: JOINTS_0 and WEIGHTS_0 must come together")
+                else:
+                    if doc["accessors"][ja]["count"] != pa["count"] or doc["accessors"][wa]["count"] != pa["count"]:
+                        errs.append(f"mesh {mi} prim {pi}: joints/weights count mismatch")
+                    w = read(wa)
+                    for k in range(0, len(w), 4):
+                        if abs(sum(w[k:k + 4]) - 1.0) > 2e-3 or min(w[k:k + 4]) < 0:
+                            errs.append(f"mesh {mi} prim {pi}: weights of vertex {k // 4} do not sum to 1")
+                            break
+                    skinned_prims.append((mi, max(read(ja)) if pa["count"] else 0))
             if "COLOR_0" in p["attributes"]:
                 ca = doc["accessors"][p["attributes"]["COLOR_0"]]
                 if ca["count"] != pa["count"] or ca["type"] not in ("VEC3", "VEC4"):
@@ -121,8 +135,34 @@ def main(path):
         walk(r)
     if len(seen) != len(doc["nodes"]):
         errs.append(f"{len(doc['nodes']) - len(seen)} nodes not reachable from the scene")
+    # skins: joints exist, inverse bind matrices match, skinned meshes use them correctly
+    skins = doc.get("skins", [])
+    for si, sk in enumerate(skins):
+        if any(j >= len(doc["nodes"]) for j in sk["joints"]):
+            errs.append(f"skin {si}: joint index out of range")
+        if "inverseBindMatrices" in sk:
+            ia = doc["accessors"][sk["inverseBindMatrices"]]
+            if ia["type"] != "MAT4" or ia["count"] != len(sk["joints"]):
+                errs.append(f"skin {si}: inverseBindMatrices must be one MAT4 per joint")
+            m = read(sk["inverseBindMatrices"])
+            for k in range(0, len(m), 16):
+                if abs(m[k + 15] - 1) > 1e-4 or any(abs(x) > 1e-4 for x in (m[k + 3], m[k + 7], m[k + 11])):
+                    errs.append(f"skin {si}: inverse bind matrix {k // 16} is not affine")
+                    break
+    for ni, node in enumerate(doc["nodes"]):
+        if "skin" in node:
+            if node["skin"] >= len(skins) or "mesh" not in node:
+                errs.append(f"node {ni}: skin without a mesh or bad skin index")
+                continue
+            nj = len(skins[node["skin"]]["joints"])
+            for mi, top in skinned_prims:
+                if mi == node["mesh"] and top >= nj:
+                    errs.append(f"node {ni}: JOINTS_0 uses joint {top} but the skin has {nj}")
+            for pi, p in enumerate(doc["meshes"][node["mesh"]]["primitives"]):
+                if "JOINTS_0" not in p["attributes"]:
+                    errs.append(f"node {ni}: skinned mesh primitive {pi} has no JOINTS_0/WEIGHTS_0")
     print(json.dumps({"file": path, "ok": not errs, "nodes": len(doc["nodes"]), "meshes": len(doc.get("meshes", [])),
-                      "materials": len(doc.get("materials", [])), "tris": tris, "animations": clips, "errors": errs[:20]}))
+                      "materials": len(doc.get("materials", [])), "tris": tris, "animations": clips, "skins": len(skins), "errors": errs[:20]}))
     return 0 if not errs else 1
 
 if __name__ == "__main__":

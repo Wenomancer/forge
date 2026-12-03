@@ -109,6 +109,46 @@ a pose goes below the ground, when a moving part sinks deeper into another part 
 whose bands dip into the body: put the hinge pivot on the outermost back edge), when a still part rests only on
 moving parts (it was left out of the moving group), and when a part ends up hanging in the air.
 
+## Skeletons and walking (creatures that bend)
+A sculpt can be skinned: its surface follows a skeleton of `bone{}` nodes instead of moving in one piece.
+```lua
+local rig = quadruped{                                    -- world positions (m) of the joints
+  hips = {0, 0.86, -0.46}, spine = {0, 0.86, -0.08}, chest = {0, 0.88, 0.30}, neck = {0, 1.02, 0.52}, head = {0, 1.22, 0.86},
+  tail = { {0, 0.96, -0.64}, {0, 0.80, -1.00}, {0, 0.55, -1.13} },                -- base to tip
+  front = { {0.18, 0.80, 0.36}, {0.19, 0.50, 0.30}, {0.18, 0.14, 0.45}, {0.18, 0, 0.67} },  -- shoulder, elbow, wrist, toe pads
+  hind  = { {0.17, 0.80, -0.48}, {0.19, 0.46, -0.56}, {0.19, 0.28, -0.81}, {0.19, 0, -0.505} }, -- hip, knee, hock, toe pads
+}                                                         -- left legs (+X), mirrored to the right
+walk{ rig = rig, name = "walk", length = 1.2, stride = 0.45, lift = 0.08, center = 0.8 }
+return group{ name = "lion", rig,                          -- the rig sits in the top group, no offset
+  sculpt{ name = "body", skin = "hips", bone = "spine", voxel = 0.01, tris = 18000,
+    S.ellipsoid{ bone = "chest", at = ..., r = ... },      -- each part says which bone carries it
+    S.cone{ bone = "forearm_L", a = ..., b = ..., mirror = "x" },   -- mirrored parts use forearm_R
+  },
+}
+```
+- `quadruped{}` makes the bones hips (root), spine, chest, neck, head, tail1..n, upperarm/forearm/paw_L/R,
+  thigh/shin/foot_L/R and the contact markers contact_front_L/R, contact_hind_L/R (at the toe pads). Put the toe
+  point at the front-bottom of the toes: the paw turns about it when the heel lifts.
+- By hand: `bone{ name =, at = (from the parent bone), children }` and `contact{ name =, at = }` (a foot touching the
+  ground). A bone holds only bones and contacts.
+- Sculpt `skin = "<root bone>"`, part `bone = "<name>"` (default: the sculpt's `bone`, else the root). Each vertex
+  follows up to 4 bones, weighted by how close it is to their parts and their `blend` (overlap and blend the parts
+  at joints: elbows, hocks, the neck). Exported as a glTF skin.
+- `walk{ rig, name = "walk", length = 1.2, stride = 0.35, lift = 0.07, duty = 0.62, bob = 0.012, center = 0.5,
+  roll = 20, curl = {front = 60, hind = 35}, nod = 2, sway = 6, phase = {hind_L = 0, front_L = 0.25, hind_R = 0.5,
+  front_R = 0.75}, fps }`: an in-place walk cycle. Each paw is planted for `duty` of the cycle and slides back
+  `stride` m under the body, then swings forward `lift` m high. Legs follow by two-bone IK; the heel lifts by `roll`°
+  at toe-off (about the toe, so it does not slide), the paw folds by `curl`° in the swing. `center` places the stance
+  (0 = around the rest paw, 1 = under the shoulder/hip). `bob` (m) = body rise and fall, `nod` (°) head, `sway` (°)
+  tail. A stride the legs cannot reach is an error that says the longest one that works.
+- A clip's `speed = {x, y, z}` (m/s) is the ground speed of an in-place cycle (walk sets it to stride / (duty × length)):
+  the game moves the object at this speed. It is in the glTF animation `extras.speed` and the sprite atlas.
+- Motion checks for skeletons: a contact marker that slides more than 5 mm while planted (in the ground's frame, so
+  speed counts), goes more than 3 mm below the ground, stands still above it (floating) or never touches it; limbs
+  of different legs that pass through each other (capsules sized from the skin, compared with the rest pose); the
+  root bone bobbing more than 5% of its height. The report lists each foot (planted share, slide, lowest point)
+  and `bob_m`.
+
 ## Commands
 ```
 forge look <scene> [--size 512] [--views front,side,top,iso] [--mode lit|clay|normals|uv] [--wire]
@@ -117,7 +157,7 @@ forge check <scene>          # check report only
 forge render <scene> [--size 1600x1200] [--view iso|front|...] [--yaw 35 --pitch 20] [--zoom 1] [--mode] [--wire]
 forge render <scene> --clip open --time 0.8   # one pose of a clip
 forge turntable <scene> [--frames 72] [--size 640] [--fps 30] [--gif]
-forge anim <scene> [--clip open] [--frames 8] [--size 320] [--view iso | --yaw 60 --pitch 15] [--video | --gif]
+forge anim <scene> [--clip walk] [--frames 8] [--size 240] [--views side,iso | --yaw 60 --pitch 15] [--video | --gif]
 forge sprites <scene> [--clip walk] [--frames 8] [--dirs 8] [--size 128] [--pitch 30] [--start 0] [--shadow 0.35]
 forge new <file.luau>        # template
 forge api                    # this text
@@ -127,6 +167,10 @@ right; 2 dirs = E, W), one column per clip frame, an orthographic camera at `--p
 top-down) and the model turned about its origin, so the light is the same in every row and the origin (feet) stays at
 `pivot_px` in every frame. Next to it: `.sprites.json` (frame size, pivot, fps, facing per row) and a
 `.sprites.preview.png` on a checkerboard to look at.
+`forge anim` draws one row per view (default side + 3/4); flat views get a red ground line, and contact markers are
+dots (green = planted, orange = lifted). Read the side row first: paws must sit on the line while green.
+`python3 -I tools/glb_pose.py out/x.glb --clip walk` replays the exported file on its own (skin + animation) and
+prints the lowest point and the contact positions over time: use it to confirm the glb moves like the strip.
 Views: front, back, side (+X), otherside (-X), top, bottom, iso, isoback.
 Clay mode shows back faces in magenta (inside-out or open geometry). UV mode shows a checker (8 squares per
 repeat): squares should look square and the same size everywhere; parts without UVs are flat magenta.

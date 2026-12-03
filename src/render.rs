@@ -573,6 +573,20 @@ pub fn sprite_cam(target: Vec3, yaw_deg: f32, pitch_deg: f32, half: f32, reach: 
     Camera { eye: target + dir * reach * 3.0, target, up, ortho: Some((half, half)), fov_y: 0.0, near: 0.001, far: reach * 6.0 }
 }
 
+/// Pixel position of a world point in a w x h image (None behind the camera).
+pub fn project(cam: &Camera, p: Vec3, w: u32, h: u32) -> Option<glam::Vec2> {
+    let view = look_at(cam.eye, cam.target, cam.up);
+    let proj = match cam.ortho {
+        Some((hw, hh)) => ortho_proj(-hw, hw, -hh, hh, cam.near, cam.far),
+        None => persp_proj(cam.fov_y, w as f32 / h as f32, cam.near, cam.far),
+    };
+    let c = proj * view * p.extend(1.0);
+    if c.w <= 1e-6 {
+        return None;
+    }
+    Some(glam::Vec2::new((c.x / c.w + 1.0) * 0.5 * w as f32, (1.0 - c.y / c.w) * 0.5 * h as f32))
+}
+
 /// A point in the camera's view space (x right, y up, metres from the view axis).
 pub fn view_xy(cam: &Camera, p: Vec3) -> glam::Vec2 {
     let q = look_at(cam.eye, cam.target, cam.up).transform_point3(p);

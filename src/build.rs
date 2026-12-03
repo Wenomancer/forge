@@ -23,6 +23,24 @@ pub struct Material {
 pub struct Sub {
     pub mesh: Mesh,
     pub mat: usize,
+    /// Skinned parts: per vertex, up to four joints (indices into `Skin::joints`) and weights.
+    pub joints: Vec<[u16; 4]>,
+    pub weights: Vec<[f32; 4]>,
+}
+
+impl Sub {
+    pub fn new(mesh: Mesh, mat: usize) -> Sub {
+        Sub { mesh, mat, joints: Vec::new(), weights: Vec::new() }
+    }
+}
+
+pub struct Skin {
+    /// ExNode id of the skeleton's root bone
+    pub root: usize,
+    /// ExNode ids of the joints (bones), preorder
+    pub joints: Vec<usize>,
+    /// inverse(joint rest world) * part rest world
+    pub ibm: Vec<Mat4>,
 }
 
 pub struct Part {
@@ -31,6 +49,7 @@ pub struct Part {
     pub kind: &'static str,
     pub world: Mat4,
     pub subs: Vec<Sub>,
+    pub skin: Option<Skin>,
 }
 
 pub struct ExNode {
@@ -44,6 +63,8 @@ pub struct ExNode {
     pub r: Quat,
     pub s: Vec3,
     pub part: Option<usize>,
+    pub bone: bool,
+    pub contact: bool,
     pub children: Vec<ExNode>,
 }
 
@@ -68,6 +89,8 @@ pub struct Clip {
     pub name: String,
     pub length: f32,
     pub looping: bool,
+    /// ground speed for in-place locomotion (m/s)
+    pub speed: Vec3,
     pub times: Vec<f32>,
     pub channels: Vec<Channel>,
 }
@@ -79,6 +102,9 @@ pub struct Built {
     pub mats: Vec<Material>,
     pub notes: Vec<String>,
     pub clips: Vec<Clip>,
+    /// Rest-pose world matrix of every node, by ExNode id. Pose vectors (`rest()`, `pose()`) hold
+    /// one matrix per part followed by one per node.
+    pub node_rest: Vec<Mat4>,
 }
 
 pub fn srgb_to_linear(c: f32) -> f32 {
@@ -112,6 +138,18 @@ struct Ctx {
     names: HashMap<String, usize>,
     notes: Vec<String>,
     next_id: usize,
+    skins: Vec<PendingSkin>,
+}
+
+/// A skinned sculpt waits until the whole tree (and so its skeleton) is built.
+struct PendingSkin {
+    part: usize,
+    path: String,
+    root: String,
+    default_bone: Option<String>,
+    parts: Vec<crate::scene::SdfDesc>,
+    noise: Option<crate::scene::NoiseDesc>,
+    shift: Vec3,
 }
 
 fn count(x: f32, lo: usize, what: &str) -> Result<usize> {
@@ -165,7 +203,7 @@ impl Ctx {
     }
 
     fn geometry(&mut self, geo: &Geo, mat: usize, path: &str) -> Result<Vec<Sub>> {
-        let one = |mesh: Mesh| vec![Sub { mesh, mat }];
+        let one = |mesh: Mesh| vec![Sub::new(mesh, mat)];
         Ok(match geo {
             Geo::Group => vec![],
             Geo::Box { size, bevel, bseg } => one(prims::rbox(Vec3::from_array(*size), *bevel, count(*bseg, 1, "bseg")?)),
@@ -202,7 +240,7 @@ impl Ctx {
                 one(prims::tube(&p, radii, count(*seg, 3, "seg")?, *caps, count(*smooth, 0, "smooth")?))
             }
             Geo::Plane { size, div } => one(prims::plane(size[0], size[1], count(*div, 1, "div")?)),
-            Geo::Sculpt { voxel, parts, refine, tris, noise } => {
+            Geo::Sculpt { voxel, parts, refine, tris, noise, .. } => {
                 for (i, p) in parts.iter().enumerate() {
                     if let Some(m) = p.mat {
                         self.check_mat(m as usize, &format!("{path} part #{}", i + 1))?;
@@ -215,7 +253,7 @@ impl Ctx {
                     self.notes.push(format!("{path}: {n}"));
                 }
                 if !field.has_soft_paint() {
-                    return Ok(sdf::split_by_material(&mesh, &vmat, mat).into_iter().map(|(mesh, mat)| Sub { mesh, mat }).collect());
+                    return Ok(sdf::split_by_material(&mesh, &vmat, mat).into_iter().map(|(mesh, mat)| Sub::new(mesh, mat)).collect());
                 }
                 // soft paint: colour goes into vertex colours on white copies of the materials
                 // (roughness/metal stay per triangle); hard paints keep their own plain material
@@ -233,10 +271,10 @@ impl Ctx {
                 for (mut m, k, is_hard) in sdf::split_by_key(&mesh, &vmat, Some(&hard), mat) {
                     if is_hard {
                         m.col.clear();
-                        subs.push(Sub { mesh: m, mat: k });
+                        subs.push(Sub::new(m, k));
                     } else {
                         let vc = self.white_variant(k);
-                        subs.push(Sub { mesh: m, mat: vc });
+                        subs.push(Sub::new(m, vc));
                     }
                 }
                 subs
@@ -264,6 +302,7 @@ impl Ctx {
                 None => self.default_mat(),
             };
             let mut subs = self.geometry(&node.geo, m, &path)?;
+            let mut pivot_shift = Vec3::ZERO;
             if let Some(pv) = node.pivot.as_deref() {
                 let mut lo = Vec3::splat(f32::MAX);
                 let mut hi = Vec3::splat(f32::MIN);
@@ -281,6 +320,7 @@ impl Ctx {
                         "bbox" => -(lo + hi) * 0.5,
                         other => bail!("{path}: pivot must be center, bottom, top or bbox (got '{other}')"),
                     };
+                    pivot_shift = shift;
                     for sb in &mut subs {
                         sb.mesh.translate(shift);
                     }
@@ -298,14 +338,31 @@ impl Ctx {
             for sb in &mut subs {
                 crate::uv::apply(&mut sb.mesh, uvm, node.uvscale.unwrap_or(1.0));
             }
-            self.parts.push(Part { name: name.clone(), path: path.clone(), kind, world, subs });
+            self.parts.push(Part { name: name.clone(), path: path.clone(), kind, world, subs, skin: None });
+            if let Geo::Sculpt { skin: Some(root), bone, parts, noise, .. } = &node.geo {
+                if node.flat {
+                    bail!("{path}: a skinned sculpt cannot be flat");
+                }
+                self.skins.push(PendingSkin {
+                    part: self.parts.len() - 1,
+                    path: path.clone(),
+                    root: root.clone(),
+                    default_bone: bone.clone(),
+                    parts: parts.clone(),
+                    noise: noise.clone(),
+                    shift: pivot_shift,
+                });
+            }
             Some(self.parts.len() - 1)
         };
         let mut children = Vec::with_capacity(node.children.len());
         for c in &node.children {
             children.push(self.walk(c, world, mat, &path)?);
         }
-        Ok(ExNode { id, name, path, align: align_quat(node), t, r, s, part, children })
+        if (node.bone || node.contact) && !matches!(node.geo, Geo::Group) {
+            bail!("{path}: bones and contact markers cannot have geometry");
+        }
+        Ok(ExNode { id, name, path, align: align_quat(node), t, r, s, part, bone: node.bone, contact: node.contact, children })
     }
 }
 
@@ -326,13 +383,98 @@ pub fn build(desc: &SceneDesc, name: &str) -> Result<Built> {
             }
         })
         .collect();
-    let mut ctx = Ctx { parts: Vec::new(), mats, default_mat: None, names: HashMap::new(), notes: Vec::new(), next_id: 0 };
+    let mut ctx = Ctx { parts: Vec::new(), mats, default_mat: None, names: HashMap::new(), notes: Vec::new(), next_id: 0, skins: Vec::new() };
     let root = ctx.walk(&desc.root, Mat4::IDENTITY, None, "")?;
     let clips = resolve_clips(&desc.clips, &root)?;
-    Ok(Built { name: name.to_string(), parts: ctx.parts, root, mats: ctx.mats, notes: ctx.notes, clips })
+    let mut node_rest = vec![Mat4::IDENTITY; ctx.next_id];
+    fn rest_worlds(n: &ExNode, parent: Mat4, out: &mut [Mat4]) {
+        let w = parent * Mat4::from_scale_rotation_translation(n.s, n.r, n.t);
+        out[n.id] = w;
+        for c in &n.children {
+            rest_worlds(c, w, out);
+        }
+    }
+    rest_worlds(&root, Mat4::IDENTITY, &mut node_rest);
+    let skins = std::mem::take(&mut ctx.skins);
+    for job in skins {
+        bind_skin(&mut ctx.parts, &root, &node_rest, job)?;
+    }
+    Ok(Built { name: name.to_string(), parts: ctx.parts, root, mats: ctx.mats, notes: ctx.notes, clips, node_rest })
 }
 
-fn flat_nodes<'a>(n: &'a ExNode, out: &mut Vec<&'a ExNode>) {
+/// Skin weights from the sculpt's parts: every vertex follows the bones of the parts it is made
+/// of, blended where parts blend (at least 3 cm).
+fn bind_skin(parts: &mut [Part], root: &ExNode, node_rest: &[Mat4], job: PendingSkin) -> Result<()> {
+    use rayon::prelude::*;
+    let mut nodes = Vec::new();
+    flat_nodes(root, &mut nodes);
+    let bones_all: Vec<&str> = nodes.iter().filter(|n| n.bone).map(|n| n.name.as_str()).collect();
+    let Some(rb) = nodes.iter().find(|n| n.name == job.root) else {
+        bail!("{}: skin = '{}': there is no node with that name (bones: {})", job.path, job.root, bones_all.join(", "));
+    };
+    if !rb.bone {
+        bail!("{}: skin = '{}' is not a bone (make the skeleton with bone{{}} or quadruped{{}})", job.path, job.root);
+    }
+    let mut sub_nodes = Vec::new();
+    flat_nodes(rb, &mut sub_nodes);
+    let joints: Vec<usize> = sub_nodes.iter().filter(|n| n.bone).map(|n| n.id).collect();
+    let jname: HashMap<&str, usize> = sub_nodes.iter().filter(|n| n.bone).enumerate().map(|(i, n)| (n.name.as_str(), i)).collect();
+    let names: Vec<&str> = sub_nodes.iter().filter(|n| n.bone).map(|n| n.name.as_str()).collect();
+    let lookup = |b: &str, what: &str| -> Result<u16> {
+        jname.get(b).map(|&i| i as u16).ok_or_else(|| anyhow::anyhow!("{}: {what} bone '{b}' is not in skeleton '{}' (bones: {})", job.path, job.root, names.join(", ")))
+    };
+    let default = lookup(job.default_bone.as_deref().unwrap_or(&job.root), "default")?;
+    let field = sdf::Field::from_desc(&job.parts, job.noise.as_ref()).with_context(|| job.path.clone())?;
+    let mut pj: Vec<(u16, u16)> = Vec::with_capacity(field.parts.len());
+    for (i, q) in field.parts.iter().enumerate() {
+        let a = match &q.bone {
+            Some(b) => lookup(b, &format!("part #{}", i + 1))?,
+            None => default,
+        };
+        let m = match &q.bone_mirror {
+            Some(b) => lookup(b, &format!("part #{} (mirrored)", i + 1))?,
+            None => default,
+        };
+        pj.push((a, m));
+    }
+    let part = &mut parts[job.part];
+    for sub in &mut part.subs {
+        let jw: Vec<([u16; 4], [f32; 4])> = sub
+            .mesh
+            .pos
+            .par_iter()
+            .map(|v| {
+                let mut acc: Vec<(u16, f32)> = Vec::new();
+                for (pi, side, w) in field.part_weights(*v - job.shift, 0.03) {
+                    let j = if side { pj[pi].1 } else { pj[pi].0 };
+                    match acc.iter_mut().find(|x| x.0 == j) {
+                        Some(x) => x.1 += w,
+                        None => acc.push((j, w)),
+                    }
+                }
+                if acc.is_empty() {
+                    acc.push((default, 1.0));
+                }
+                acc.sort_by(|a, b| b.1.total_cmp(&a.1));
+                acc.truncate(4);
+                let sum: f32 = acc.iter().map(|x| x.1).sum();
+                let (mut js, mut ws) = ([0u16; 4], [0f32; 4]);
+                for (k, (j, w)) in acc.iter().enumerate() {
+                    js[k] = *j;
+                    ws[k] = w / sum;
+                }
+                (js, ws)
+            })
+            .collect();
+        sub.joints = jw.iter().map(|x| x.0).collect();
+        sub.weights = jw.iter().map(|x| x.1).collect();
+    }
+    let ibm = joints.iter().map(|&j| node_rest[j].inverse() * part.world).collect();
+    part.skin = Some(Skin { root: rb.id, joints, ibm });
+    Ok(())
+}
+
+pub fn flat_nodes<'a>(n: &'a ExNode, out: &mut Vec<&'a ExNode>) {
     out.push(n);
     for c in &n.children {
         flat_nodes(c, out);
@@ -391,7 +533,8 @@ fn resolve_clips(descs: &[ClipDesc], root: &ExNode) -> Result<Vec<Clip>> {
             }
             channels.push(Channel { node: n.id, node_name: n.name.clone(), path, vecs, quats });
         }
-        clips.push(Clip { name: c.name.clone(), length: c.length, looping: c.looping, times: c.times.clone(), channels });
+        let speed = c.speed.map(Vec3::from_array).unwrap_or(Vec3::ZERO);
+        clips.push(Clip { name: c.name.clone(), length: c.length, looping: c.looping, speed, times: c.times.clone(), channels });
     }
     Ok(clips)
 }
@@ -412,9 +555,50 @@ impl Clip {
 }
 
 impl Built {
-    /// Rest-pose world matrix of every part.
+    /// Rest-pose world matrix of every part, then of every node (see `node_rest`).
     pub fn rest(&self) -> Vec<Mat4> {
-        self.parts.iter().map(|p| p.world).collect()
+        self.parts.iter().map(|p| p.world).chain(self.node_rest.iter().copied()).collect()
+    }
+
+    /// Index of node `id` in a pose vector.
+    pub fn node_slot(&self, id: usize) -> usize {
+        self.parts.len() + id
+    }
+
+    /// Joint matrices of a skinned part in a pose (None for rigid parts).
+    pub fn skin_mats(&self, pi: usize, worlds: &[Mat4]) -> Option<Vec<Mat4>> {
+        let sk = self.parts[pi].skin.as_ref()?;
+        Some(
+            sk.joints
+                .iter()
+                .zip(&sk.ibm)
+                .map(|(&j, ibm)| worlds.get(self.node_slot(j)).copied().unwrap_or(self.node_rest[j]) * *ibm)
+                .collect(),
+        )
+    }
+
+    /// A sub-mesh in world space for a pose (rigid transform, or linear blend skinning).
+    pub fn sub_world(&self, pi: usize, s: &Sub, worlds: &[Mat4]) -> Mesh {
+        let mut m = s.mesh.clone();
+        match self.skin_mats(pi, worlds) {
+            None => m.transform(&worlds[pi]),
+            Some(js) => {
+                for v in 0..m.pos.len() {
+                    let (jj, ww) = (s.joints[v], s.weights[v]);
+                    let mut mm = Mat4::ZERO;
+                    for k in 0..4 {
+                        if ww[k] > 0.0 {
+                            mm += js[jj[k] as usize] * ww[k];
+                        }
+                    }
+                    m.pos[v] = mm.transform_point3(m.pos[v]);
+                    if v < m.nrm.len() {
+                        m.nrm[v] = mm.transform_vector3(m.nrm[v]).normalize_or(m.nrm[v]);
+                    }
+                }
+            }
+        }
+        m
     }
 
     pub fn clip_index(&self, name: Option<&str>) -> Result<usize> {
@@ -435,7 +619,8 @@ impl Built {
         let c = &self.clips[clip];
         let (i, j, f) = c.locate(t);
         let mut out = self.rest();
-        fn go(n: &ExNode, parent: Mat4, c: &Clip, i: usize, j: usize, f: f32, out: &mut Vec<Mat4>) {
+        let base = self.parts.len();
+        fn go(n: &ExNode, parent: Mat4, c: &Clip, i: usize, j: usize, f: f32, base: usize, out: &mut Vec<Mat4>) {
             let (mut t, mut r, mut s) = (n.t, n.r, n.s);
             for ch in c.channels.iter().filter(|ch| ch.node == n.id) {
                 match ch.path {
@@ -448,11 +633,12 @@ impl Built {
             if let Some(p) = n.part {
                 out[p] = w;
             }
+            out[base + n.id] = w;
             for k in &n.children {
-                go(k, w, c, i, j, f, out);
+                go(k, w, c, i, j, f, base, out);
             }
         }
-        go(&self.root, Mat4::IDENTITY, c, i, j, f, &mut out);
+        go(&self.root, Mat4::IDENTITY, c, i, j, f, base, &mut out);
         out
     }
 
@@ -465,9 +651,7 @@ impl Built {
         let mut out = Vec::new();
         for (pi, p) in self.parts.iter().enumerate() {
             for s in &p.subs {
-                let mut m = s.mesh.clone();
-                m.transform(&worlds[pi]);
-                out.push((m, s.mat, pi));
+                out.push((self.sub_world(pi, s, worlds), s.mat, pi));
             }
         }
         out
@@ -483,6 +667,15 @@ impl Built {
         let mut any = false;
         for (pi, p) in self.parts.iter().enumerate() {
             for s in &p.subs {
+                if p.skin.is_some() {
+                    let m = self.sub_world(pi, s, worlds);
+                    for &i in &m.idx {
+                        lo = lo.min(m.pos[i as usize]);
+                        hi = hi.max(m.pos[i as usize]);
+                        any = true;
+                    }
+                    continue;
+                }
                 for &i in &s.mesh.idx {
                     let w = worlds[pi].transform_point3(s.mesh.pos[i as usize]);
                     lo = lo.min(w);

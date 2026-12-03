@@ -216,6 +216,33 @@ pub struct Part {
     mirror: Option<usize>,
     pub bmin: Vec3,
     pub bmax: Vec3,
+    /// skin bone of this part and of its mirror image
+    pub bone: Option<String>,
+    pub bone_mirror: Option<String>,
+}
+
+/// `leg_L` <-> `leg_R` (same rule as the Luau `mirror`), else None.
+pub fn side_swap(name: &str) -> Option<String> {
+    let m = mirror_name(name);
+    (!m.ends_with("_mirror")).then_some(m)
+}
+
+/// `leg_L` <-> `leg_R` (same rule as the Luau `mirror`), else `name_mirror`.
+pub fn mirror_name(name: &str) -> String {
+    let b = name.as_bytes();
+    if b.len() >= 3 && b[b.len() - 2] == b'_' {
+        let swap = match b[b.len() - 1] {
+            b'L' => Some('R'),
+            b'R' => Some('L'),
+            b'l' => Some('r'),
+            b'r' => Some('l'),
+            _ => None,
+        };
+        if let Some(c) = swap {
+            return format!("{}{}", &name[..name.len() - 1], c);
+        }
+    }
+    format!("{name}_mirror")
 }
 
 fn gsign(x: f32) -> f32 {
@@ -316,7 +343,7 @@ impl Shape {
 
 impl Part {
     #[inline]
-    fn dist_one(&self, p: Vec3) -> f32 {
+    pub fn dist_one(&self, p: Vec3) -> f32 {
         let l = self.inv_rot * (p - self.pos);
         let d = self.shape.dist(l);
         match &self.noise {
@@ -448,6 +475,12 @@ impl Field {
                 mirror,
                 bmin,
                 bmax,
+                bone: d.bone.clone(),
+                // the mirror image of `leg_L` is `leg_R`; names without a side keep the same bone
+                bone_mirror: match (mirror, d.bone.as_deref()) {
+                    (Some(_), Some(bn)) => Some(side_swap(bn).unwrap_or_else(|| bn.to_string())),
+                    _ => d.bone.clone(),
+                },
             });
         }
         if !parts.iter().any(|p| p.op == Op::Add) {
@@ -565,6 +598,32 @@ impl Field {
             }
         }
         sum / wsum
+    }
+
+    /// Skin influence of the shape parts at `p`: (part index, mirror side, weight), blended like
+    /// the colour (nearest add part, others fading over the smaller blend radius, at least `floor`).
+    pub fn part_weights(&self, p: Vec3, floor: f32) -> Vec<(usize, bool, f32)> {
+        let mut ds: Vec<(usize, bool, f32, f32)> = Vec::new();
+        for (i, q) in self.parts.iter().enumerate() {
+            if q.op != Op::Add {
+                continue;
+            }
+            ds.push((i, false, q.dist_one(p), q.k));
+            if let Some(ax) = q.mirror {
+                let mut m = p;
+                m[ax] = -m[ax];
+                ds.push((i, true, q.dist_one(m), q.k));
+            }
+        }
+        let Some(&(_, _, dmin, kmin)) = ds.iter().min_by(|a, b| a.2.total_cmp(&b.2)) else { return Vec::new() };
+        let mut out = Vec::new();
+        for &(i, side, d, k) in &ds {
+            let ke = k.min(kmin).max(floor);
+            if d - dmin < ke {
+                out.push((i, side, (1.0 - (d - dmin) / ke).powi(2)));
+            }
+        }
+        out
     }
 
     /// The material from shape parts only (cuts with a material, else the nearest add part).
@@ -1050,6 +1109,7 @@ mod tests {
             mat: None,
             mirror: None,
             noise: None,
+            bone: None,
         }
     }
 

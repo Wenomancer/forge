@@ -18,6 +18,10 @@ pub struct ClipDesc {
     pub length: f32,
     #[serde(rename = "loop", default)]
     pub looping: bool,
+    /// Ground speed (m/s) of an in-place locomotion clip: the game moves the character this fast,
+    /// so planted feet must stand still relative to a ground that moves the other way.
+    #[serde(default)]
+    pub speed: Option<[f32; 3]>,
     pub times: Vec<f32>,
     pub channels: Vec<ChanDesc>,
 }
@@ -88,6 +92,12 @@ pub struct Node {
     /// metres per texture repeat (default 1)
     #[serde(default)]
     pub uvscale: Option<f32>,
+    /// A skeleton joint (glTF skin joint)
+    #[serde(default)]
+    pub bone: bool,
+    /// A foot contact marker (checked for sliding / sinking / floating in clips)
+    #[serde(default)]
+    pub contact: bool,
 }
 
 #[derive(Deserialize, Debug, Clone)]
@@ -155,6 +165,12 @@ pub enum Geo {
         tris: f32,
         #[serde(default)]
         noise: Option<NoiseDesc>,
+        /// Name of the root bone of the skeleton that deforms this sculpt
+        #[serde(default)]
+        skin: Option<String>,
+        /// Bone for parts without their own `bone`
+        #[serde(default)]
+        bone: Option<String>,
     },
 }
 
@@ -204,6 +220,9 @@ pub struct SdfDesc {
     pub mat: Option<f32>,
     #[serde(default)]
     pub mirror: Option<String>,
+    /// Skeleton bone that moves this part (skinned sculpts); mirrored parts swap _L/_R
+    #[serde(default)]
+    pub bone: Option<String>,
     #[serde(default)]
     pub noise: Option<NoiseDesc>,
 }
