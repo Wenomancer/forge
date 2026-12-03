@@ -185,6 +185,15 @@ return group{ name = "lion", rig,                          -- the rig sits in th
   lists each foot (planted share, slide, lowest point, `lift_m`, `low_share`, `peak_x`, `land_mps`) and `bob_m`.
   Judge sprites from 12 frames a cycle: 8 frames alias a 1.2 s walk (paws jump, the bob toggles).
 
+## Knobs (families)
+`local P = params{ leg = { 1.0, 0.8, 1.2, "leg length" }, hue = { default = 0.5, min = 0, max = 1 } }` declares
+numbers with a default, a range and a short description, and returns their values (`P.leg`). Call it once, at the top.
+Values come from the command line: `--param leg=1.1` (repeatable) or `--params values.json` (`{"leg": 1.1}`), on
+every command. A value outside its range or an undeclared name is an error, never clamped; reading an undeclared
+`P.x` is an error. Write every knob so the defaults are the finished asset and every value in range still builds a
+sound one (colours: make each adjustment the identity at its default). `forge params <scene>` prints the knobs as
+JSON (default, min, max, value, describe) for tools such as fitting and training-data generation.
+
 ## Commands
 ```
 forge look <scene> [--size 512] [--views front,side,top,iso] [--mode lit|clay|normals|uv] [--wire]
@@ -196,6 +205,13 @@ forge turntable <scene> [--frames 72] [--size 640] [--fps 30] [--gif]
 forge anim <scene> [--clip walk] [--frames 8] [--size 240] [--views side,iso | --yaw 60 --pitch 15] [--video | --gif]
 forge sprites <scene> [--clip walk] [--frames 8] [--dirs 8] [--size 128] [--pitch 30] [--start 0] [--shadow 0.35]
 forge sprites <scene> --pixel [--size 48] [--colors 16] [--outline shade|dark|none]   # pixel art
+forge params <scene>         # declared knobs as JSON
+forge batch <scene> --jobs jobs.jsonl [--cams side=-90:5,front=0:5,q34=-40:20] [--size 224] [--par 4] [-o dir]
+                             # many knob settings in one process: each line {"id": "a1", "params": {...}} writes
+                             # <dir>/<id>.<cam>.png (transparent background, alpha = silhouette), one JSON line per job
+--param name=value | --params file.json   # knob values (any command)
+--draft [3]                  # draft quality: sculpt voxels 3x coarser, no triangle reduction or baked occlusion
+                             # (lion: 12 s -> ~0.5 s); for previews and data, never for delivery
 forge new <file.luau>        # template
 forge api                    # this text
 ```

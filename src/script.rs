@@ -9,13 +9,21 @@ use std::time::{Duration, Instant};
 const PRELUDE: &str = include_str!("prelude.luau");
 const TIMEOUT: Duration = Duration::from_secs(30);
 
-pub fn run_file(path: &Path) -> Result<SceneDesc> {
+pub type Overrides = serde_json::Map<String, serde_json::Value>;
+
+pub fn run_file(path: &Path, over: &Overrides) -> Result<SceneDesc> {
     let src = std::fs::read_to_string(path).map_err(|e| anyhow!("cannot read {}: {e}", path.display()))?;
     let chunk = path.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "scene".into());
-    run_source(&src, &chunk)
+    run_source_with(&src, &chunk, over)
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn run_source(src: &str, chunk_name: &str) -> Result<SceneDesc> {
+    run_source_with(src, chunk_name, &Overrides::new())
+}
+
+/// `over` sets values for knobs the script declares with `params{}` (read by the prelude at load).
+pub fn run_source_with(src: &str, chunk_name: &str, over: &Overrides) -> Result<SceneDesc> {
     let lua = Lua::new();
     lua.set_memory_limit(2 << 30).map_err(lua_err)?;
     let start = Instant::now();
@@ -35,6 +43,12 @@ pub fn run_source(src: &str, chunk_name: &str) -> Result<SceneDesc> {
         })
         .map_err(lua_err)?;
     lua.globals().set("print", print).map_err(lua_err)?;
+    let ov = lua.create_table().map_err(lua_err)?;
+    for (k, v) in over {
+        let n = v.as_f64().ok_or_else(|| anyhow!("param '{k}' must be a number, got {v}"))?;
+        ov.set(k.as_str(), n).map_err(lua_err)?;
+    }
+    lua.globals().set("__PARAMS", ov).map_err(lua_err)?;
     lua.load(PRELUDE).set_name("=forge-prelude").exec().map_err(lua_err)?;
     lua.sandbox(true).map_err(lua_err)?;
     let ret: Value = lua.load(src).set_name(format!("@{chunk_name}")).eval().map_err(lua_err)?;
@@ -81,6 +95,32 @@ mod tests {
         assert_eq!(d.root.children[2].name.as_deref(), Some("leg_R"));
         assert_eq!(d.root.children[2].t.scale[0], -1.0);
         assert!(matches!(d.root.children[3].geo, Geo::Sculpt { .. }));
+    }
+
+    #[test]
+    fn params_knobs() {
+        let src = r#"
+            local P = params{ leg = { 1.0, 0.5, 2.0, "leg length" }, w = { default = 0.3, min = 0.1, max = 0.5 } }
+            return box{ size = { P.w, P.leg, P.w } }
+        "#;
+        let d = run_source(src, "p.luau").unwrap();
+        assert_eq!(d.params["leg"].value, 1.0);
+        assert_eq!(d.params["leg"].describe.as_deref(), Some("leg length"));
+        let mut o = Overrides::new();
+        o.insert("leg".into(), serde_json::json!(1.5));
+        let d = run_source_with(src, "p.luau", &o).unwrap();
+        assert_eq!(d.params["leg"].value, 1.5);
+        o.insert("leg".into(), serde_json::json!(3.0));
+        let e = run_source_with(src, "p.luau", &o).unwrap_err().to_string();
+        assert!(e.contains("outside"), "{e}");
+        let mut o = Overrides::new();
+        o.insert("arm".into(), serde_json::json!(1.0));
+        let e = run_source_with(src, "p.luau", &o).unwrap_err().to_string();
+        assert!(e.contains("unknown param 'arm'"), "{e}");
+        let e = run_source("local P = params{ a = {1, 0, 2} } return box{ size = { P.b, 1, 1 } }", "q.luau").unwrap_err().to_string();
+        assert!(e.contains("'b' is not declared"), "{e}");
+        let d = run_source("return box{}", "n.luau").unwrap();
+        assert!(d.params.is_empty());
     }
 
     #[test]

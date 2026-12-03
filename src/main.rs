@@ -26,6 +26,38 @@ use std::time::Instant;
 struct Cli {
     #[command(subcommand)]
     cmd: Cmd,
+    /// Set a knob the scene declares with params{}: --param leg=1.1 (repeat for more)
+    #[arg(long = "param", global = true, value_name = "NAME=VALUE")]
+    param: Vec<String>,
+    /// Knob values from a JSON object file ({"leg": 1.1, ...}); --param wins on the same name
+    #[arg(long = "params", global = true, value_name = "FILE")]
+    params_file: Option<PathBuf>,
+    /// Draft quality: sculpt voxels this many times coarser (default 3), no triangle reduction, no
+    /// baked occlusion. For fast previews and training data, not for delivery
+    #[arg(long, global = true, num_args = 0..=1, default_missing_value = "3", value_name = "FACTOR")]
+    draft: Option<f32>,
+}
+
+static OVERRIDES: std::sync::OnceLock<script::Overrides> = std::sync::OnceLock::new();
+
+fn overrides() -> &'static script::Overrides {
+    OVERRIDES.get_or_init(script::Overrides::new)
+}
+
+fn parse_overrides(cli: &Cli) -> Result<script::Overrides> {
+    let mut m = script::Overrides::new();
+    if let Some(f) = &cli.params_file {
+        let txt = std::fs::read_to_string(f).with_context(|| format!("read {}", f.display()))?;
+        let v: serde_json::Value = serde_json::from_str(&txt).with_context(|| format!("parse {}", f.display()))?;
+        let obj = v.as_object().ok_or_else(|| anyhow!("{}: expected a JSON object of knob values", f.display()))?;
+        m.extend(obj.clone());
+    }
+    for p in &cli.param {
+        let (k, v) = p.split_once('=').ok_or_else(|| anyhow!("--param must look like name=value, got '{p}'"))?;
+        let n: f64 = v.trim().parse().map_err(|_| anyhow!("--param {k}: '{v}' is not a number"))?;
+        m.insert(k.trim().to_string(), json!(n));
+    }
+    Ok(m)
 }
 
 #[derive(Subcommand)]
@@ -186,6 +218,30 @@ enum Cmd {
         #[arg(short, long)]
         out: Option<PathBuf>,
     },
+    /// Print the knobs the scene declares with params{} (JSON: default, min, max, value, describe)
+    Params { scene: PathBuf },
+    /// Build and render many knob settings in one process, for data generation and fitting.
+    /// Each line of --jobs is {"id": "...", "params": {...}}; writes <out>/<id>.<cam>.png with a
+    /// transparent background (alpha = silhouette) and prints one JSON line per job
+    Batch {
+        scene: PathBuf,
+        /// JSON-lines file of jobs ("-" = stdin)
+        #[arg(long)]
+        jobs: PathBuf,
+        /// Cameras as name=yaw:pitch, comma-separated (yaw 0 = front, 90 = +X side)
+        #[arg(long, default_value = "side=-90:5,front=0:5,q34=-40:20")]
+        cams: String,
+        /// Image size in pixels (square)
+        #[arg(long, default_value_t = 224)]
+        size: u32,
+        #[arg(long, default_value = "lit")]
+        mode: String,
+        /// Scenes built at the same time (each build is also multithreaded)
+        #[arg(long, default_value_t = 4)]
+        par: usize,
+        #[arg(short, long)]
+        out: Option<PathBuf>,
+    },
     /// Print the scene API reference
     Api,
     /// Write a template scene file
@@ -223,7 +279,7 @@ struct Loaded {
 
 fn load(scene: &Path) -> Result<Loaded> {
     let t0 = Instant::now();
-    let mut desc = script::run_file(scene)?;
+    let mut desc = script::run_file(scene, overrides())?;
     let ms_script = t0.elapsed().as_millis();
     if desc.root.name.is_none() {
         desc.root.name = Some(stem(scene));
@@ -305,6 +361,88 @@ fn lowest_point(b: &build::Built, pose: &[glam::Mat4]) -> (glam::Vec3, String) {
     best
 }
 
+/// One batch job: a knob setting and its id (used in the file names).
+#[derive(serde::Deserialize)]
+struct Job {
+    id: String,
+    #[serde(default)]
+    params: script::Overrides,
+}
+
+fn batch(scene: &Path, jobs: &Path, cams: &str, size: u32, mode: &str, par: usize, out: &Option<PathBuf>) -> Result<()> {
+    use rayon::prelude::*;
+    use std::io::{BufRead, Write};
+    let reader: Box<dyn BufRead> = if jobs.as_os_str() == "-" {
+        Box::new(std::io::BufReader::new(std::io::stdin()))
+    } else {
+        Box::new(std::io::BufReader::new(std::fs::File::open(jobs).with_context(|| format!("open {}", jobs.display()))?))
+    };
+    let mut list = Vec::new();
+    for (i, line) in reader.lines().enumerate() {
+        let line = line?;
+        if line.trim().is_empty() {
+            continue;
+        }
+        let j: Job = serde_json::from_str(&line).with_context(|| format!("jobs line {}", i + 1))?;
+        if j.id.is_empty() || j.id.contains(['/', '\\']) {
+            bail!("jobs line {}: id must be a plain file-name part", i + 1);
+        }
+        list.push(j);
+    }
+    let mut cam_list = Vec::new();
+    for c in cams.split(',').map(str::trim).filter(|c| !c.is_empty()) {
+        let (name, yp) = c.split_once('=').ok_or_else(|| anyhow!("camera '{c}' must look like name=yaw:pitch"))?;
+        let (y, p) = yp.split_once(':').ok_or_else(|| anyhow!("camera '{c}' must look like name=yaw:pitch"))?;
+        cam_list.push((name.to_string(), y.parse::<f32>()?, p.parse::<f32>()?));
+    }
+    if cam_list.is_empty() {
+        bail!("no cameras given");
+    }
+    let src = std::fs::read_to_string(scene).with_context(|| format!("read {}", scene.display()))?;
+    let chunk = scene.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "scene".into());
+    let name = stem(scene);
+    let dir = out_dir(scene, out)?;
+    let rd = render::Renderer::new()?;
+    let opts = render::Opts { mode: mode_id(mode)?, wire: false, grid: false, exposure: 1.0, transparent: Some(0.0) };
+    let t_all = Instant::now();
+    let stdout = std::io::stdout();
+    for chunk_jobs in list.chunks(par.max(1)) {
+        let built: Vec<(Result<build::Built>, u128)> = chunk_jobs
+            .par_iter()
+            .map(|j| {
+                let t = Instant::now();
+                let r = script::run_source_with(&src, &chunk, &j.params).and_then(|mut d| {
+                    if d.root.name.is_none() {
+                        d.root.name = Some(name.clone());
+                    }
+                    build::build(&d, &name)
+                });
+                (r, t.elapsed().as_millis())
+            })
+            .collect();
+        for (j, (b, ms_build)) in chunk_jobs.iter().zip(built) {
+            let t = Instant::now();
+            let res = b.and_then(|b| {
+                let sc = rd.upload(&b);
+                for (cn, yaw, pitch) in &cam_list {
+                    let cam = render::orbit_cam(sc.bmin, sc.bmax, *yaw, *pitch, 1.0, 1.0);
+                    let img = rd.render(&sc, &cam, size, size, &opts)?;
+                    img.save(dir.join(format!("{}.{}.png", j.id, cn)))?;
+                }
+                let (lo, hi) = (sc.bmin, sc.bmax);
+                Ok(json!([hi.x - lo.x, hi.y - lo.y, hi.z - lo.z]))
+            });
+            let line = match res {
+                Ok(size_m) => json!({"id": j.id, "ok": true, "ms_build": ms_build, "ms_render": t.elapsed().as_millis(), "size_m": size_m}),
+                Err(e) => json!({"id": j.id, "ok": false, "error": format!("{e:#}")}),
+            };
+            writeln!(stdout.lock(), "{line}")?;
+        }
+    }
+    eprintln!("batch: {} jobs in {:.1} s", list.len(), t_all.elapsed().as_secs_f32());
+    Ok(())
+}
+
 fn main() {
     if let Err(e) = run() {
         eprintln!("error: {e:#}");
@@ -314,7 +452,14 @@ fn main() {
 
 fn run() -> Result<()> {
     let cli = Cli::parse();
+    OVERRIDES.set(parse_overrides(&cli)?).ok();
+    build::set_draft(cli.draft);
     match cli.cmd {
+        Cmd::Params { scene } => {
+            let desc = script::run_file(&scene, overrides())?;
+            println!("{}", serde_json::to_string_pretty(&desc.params)?);
+        }
+        Cmd::Batch { scene, jobs, cams, size, mode, par, out } => batch(&scene, &jobs, &cams, size, &mode, par, &out)?,
         Cmd::Api => {
             print!("{}", include_str!("api.md"));
         }

@@ -2,14 +2,48 @@
 -- skeleton; the mane is ~100 locks grown procedurally around the neck. Guide: shoulder ~1.12 m, nose to rump
 -- ~2.0 m, tail ~0.85 m. Lions are front-heavy: deep narrow chest, big shoulders and forearms, a narrow waist,
 -- lighter hindquarters, round wide paws.
-local fur      = mat{ name = "fur", color = "#ad7a40", rough = 0.85 }
-local fur_dark = mat{ name = "fur_dark", color = "#86592b", rough = 0.85 }
-local belly    = mat{ name = "belly", color = "#e2cc9f", rough = 0.85 }
-local cream    = mat{ name = "cream", color = "#efe4cb", rough = 0.85 }
+-- knobs: the defaults are the hand-tuned v8 lion; `forge params examples/lion.luau` lists them
+local P = params{
+	width = { 1.0, 0.85, 1.2, "whole animal width (x)" },
+	height = { 1.0, 0.85, 1.15, "whole animal height (y)" },
+	length = { 1.0, 0.85, 1.2, "whole animal length (z)" },
+	head = { 1.2, 1.0, 1.45, "head size" },
+	head_pitch = { 7, -5, 20, "head pitch in degrees, + = nose down" },
+	mane = { 1.0, 0.5, 1.4, "mane volume (root ring radius, lock thickness)" },
+	mane_len = { 1.0, 0.6, 1.5, "mane lock length" },
+	fur_light = { 1.0, 0.75, 1.25, "coat lightness" },
+	fur_red = { 0.5, 0, 1, "coat hue: 0 pale grey-tan, 1 red-gold" },
+	mane_dark = { 0.5, 0, 1, "mane colour: 0 golden, 1 black" },
+	belly_light = { 0.6, 0, 1, "lighter belly, chest and inner legs: 0 none" },
+}
+-- colour helpers: every adjustment is the identity at its default, so the default lion keeps its colours
+local function rgb(h)
+	return { tonumber(string.sub(h, 2, 3), 16) / 255, tonumber(string.sub(h, 4, 5), 16) / 255, tonumber(string.sub(h, 6, 7), 16) / 255 }
+end
+local function mix(a, b, t) return { a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t, a[3] + (b[3] - a[3]) * t } end
+local function clamp1(c) return { math.min(1, c[1]), math.min(1, c[2]), math.min(1, c[3]) } end
+local function coat(h)
+	local c, t = rgb(h), P.fur_red - 0.5
+	c = { c[1] * (1 + 0.25 * t), c[2] * (1 - 0.06 * t), c[3] * (1 - 0.5 * t) }
+	return clamp1({ c[1] * P.fur_light, c[2] * P.fur_light, c[3] * P.fur_light })
+end
+local function under(h)
+	local c, t = rgb(h), P.belly_light - 0.6
+	c = t >= 0 and mix(c, rgb("#f4ead6"), t / 0.4) or mix(c, coat("#ad7a40"), -t / 0.6)
+	return clamp1({ c[1] * P.fur_light, c[2] * P.fur_light, c[3] * P.fur_light })
+end
+local function mane_c(h)
+	local c, t = rgb(h), P.mane_dark - 0.5
+	return clamp1(t >= 0 and mix(c, rgb("#1a0f08"), 1.6 * t) or mix(c, rgb("#d9a55a"), -1.6 * t))
+end
+local fur      = mat{ name = "fur", color = coat("#ad7a40"), rough = 0.85 }
+local fur_dark = mat{ name = "fur_dark", color = coat("#86592b"), rough = 0.85 }
+local belly    = mat{ name = "belly", color = under("#e2cc9f"), rough = 0.85 }
+local cream    = mat{ name = "cream", color = under("#efe4cb"), rough = 0.85 }
 local tear     = mat{ name = "tear", color = "#5c3f27", rough = 0.8 }
-local mane_g   = mat{ name = "mane_gold", color = "#c48b42", rough = 0.9 }
-local mane_m   = mat{ name = "mane_mid", color = "#74401b", rough = 0.9 }
-local mane_d   = mat{ name = "mane_dark", color = "#3f2313", rough = 0.9 }
+local mane_g   = mat{ name = "mane_gold", color = mane_c("#c48b42"), rough = 0.9 }
+local mane_m   = mat{ name = "mane_mid", color = mane_c("#74401b"), rough = 0.9 }
+local mane_d   = mat{ name = "mane_dark", color = mane_c("#3f2313"), rough = 0.9 }
 local nose     = mat{ name = "nose", color = "#8f4d3f", rough = 0.6 }
 local tuft     = mat{ name = "tuft", color = "#241710", rough = 0.9 }
 local dark     = mat{ name = "dark", color = "#1d1411", rough = 0.4 }
@@ -85,7 +119,7 @@ do
 			local radial = add(mul(up, cp), { sp, 0, 0 })
 			local below = math.max(0, -cp)
 			-- base radius: a low crown (no beehive), a deep ruff under the throat and over the chest
-			local R = 0.21 + 0.05 * math.sin(math.pi * u) + 0.1 * below - 0.025 * math.max(0, cp)
+			local R = (0.21 + 0.05 * math.sin(math.pi * u) + 0.1 * below - 0.025 * math.max(0, cp)) * P.mane
 			local root = add(c, mul(radial, R * (0.94 + 0.08 * rnd())))
 			-- the face ring fans out round the face; behind it the locks sweep back and down over the mane
 			local out = u == 0 and 0.8 or 0.3
@@ -94,12 +128,12 @@ do
 			local size = rnd()
 			local cls = size < 0.35 and 1.3 or (size < 0.75 and 1.0 or 0.75)
 			local base = u == 0 and 0.17 or (0.25 + 0.05 * math.sin(math.pi * u)) * (u > 0.8 and 0.75 or 1)
-			local len = base * (1 + 0.4 * below) * cls * (0.8 + 0.4 * rnd())
+			local len = base * (1 + 0.4 * below) * cls * (0.8 + 0.4 * rnd()) * P.mane_len
 			-- under the throat the locks stop above the elbows, so the forelegs swing clear of them
 			if below > 0.2 then
 				len = math.min(len, (root[2] - 0.62) / 0.85)
 			end
-			local r0 = (u == 0 and 0.062 or 0.075 + 0.012 * below) * cls * (0.9 + 0.2 * rnd())
+			local r0 = (u == 0 and 0.062 or 0.075 + 0.012 * below) * cls * (0.9 + 0.2 * rnd()) * math.sqrt(P.mane)
 			local bone = u < 0.2 and "head" or ((u < 0.6 and below < 0.3) and "neck" or "chest")
 			-- golden round the face, mid brown over the neck and shoulders, darkest under the throat and chest
 			local x = u * 0.55 + below * 0.45 + (rnd() - 0.5) * 0.3
@@ -163,7 +197,7 @@ local function scaled(list, o, k, d, pitch)
 	return list
 end
 -- pitch: positive X rotation turns +Z (the nose) down
-local HEAD_O, HEAD_K, HEAD_DZ, HEAD_PITCH = { 0, 1.19, 0.86 }, 1.2, { 0, -0.03, -0.075 }, 7
+local HEAD_O, HEAD_K, HEAD_DZ, HEAD_PITCH = { 0, 1.19, 0.86 }, P.head, { 0, -0.03, -0.075 }, P.head_pitch
 local face_shapes = scaled({
 	-- head: broad skull with a flat top, a heavy brow over forward-facing eyes, cheekbones, a long convex nose
 	-- bridge ending in a broad flat nose, a square blunt muzzle with the upper lips (whisker pads) hanging below
@@ -208,7 +242,7 @@ local face_paint = scaled({
 	S.ellipsoid{ at = { 0.065, 1.258, 1.15 }, r = { 0.011, 0.016, 0.04 }, op = "paint", mirror = "x", mat = dark },    -- pupils
 }, HEAD_O, HEAD_K, HEAD_DZ, HEAD_PITCH)
 
-return group{ name = "lion",
+return group{ name = "lion", scale = { P.width, P.height, P.length },
 	rig,
 	sculpt{ name = "body", voxel = 0.008, tris = 36000, mat = fur, skin = "hips", bone = "spine",
 		ao = { strength = 0.65, reach = 0.1 },

@@ -7,6 +7,22 @@ use crate::sdf;
 use anyhow::{Context, Result, bail};
 use glam::{Mat4, Quat, Vec2, Vec3};
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU32, Ordering};
+
+/// Draft quality, for fast previews and training-data generation: sculpt voxels this many times
+/// coarser, no triangle reduction, no baked occlusion. Stored as f32 bits; 0 = off.
+static DRAFT: AtomicU32 = AtomicU32::new(0);
+
+pub fn set_draft(factor: Option<f32>) {
+    DRAFT.store(factor.filter(|f| *f > 0.0).map(|f| f.to_bits()).unwrap_or(0), Ordering::Relaxed);
+}
+
+pub fn draft() -> Option<f32> {
+    match DRAFT.load(Ordering::Relaxed) {
+        0 => None,
+        b => Some(f32::from_bits(b)),
+    }
+}
 
 #[derive(Clone, Debug)]
 pub struct Material {
@@ -248,11 +264,15 @@ impl Ctx {
                 }
                 let field = sdf::Field::from_desc(parts, noise.as_ref()).with_context(|| path.to_string())?;
                 let refine = if *refine > 0.0 { refine.round() as usize } else { 3 };
-                let (mut mesh, vmat, info) = sdf::mesh_field(&field, *voxel, refine, count(*tris, 0, "tris")?)?;
+                let (voxel, tris) = match draft() {
+                    Some(f) => (*voxel * f, 0),
+                    None => (*voxel, count(*tris, 0, "tris")?),
+                };
+                let (mut mesh, vmat, info) = sdf::mesh_field(&field, voxel, refine, tris)?;
                 if let Some(n) = info.note {
                     self.notes.push(format!("{path}: {n}"));
                 }
-                let ao = ao.filter(|a| a.strength > 0.0 && a.reach > 0.0);
+                let ao = ao.filter(|a| a.strength > 0.0 && a.reach > 0.0 && draft().is_none());
                 if !field.has_soft_paint() && ao.is_none() {
                     return Ok(sdf::split_by_material(&mesh, &vmat, mat).into_iter().map(|(mesh, mat)| Sub::new(mesh, mat)).collect());
                 }

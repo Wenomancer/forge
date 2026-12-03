@@ -1,6 +1,7 @@
 //! Scene description produced by the Luau script (plain data, deserialized with serde).
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 #[derive(Deserialize, Debug, Clone)]
 pub struct SceneDesc {
@@ -9,6 +10,35 @@ pub struct SceneDesc {
     pub materials: Vec<MatDesc>,
     #[serde(default)]
     pub clips: Vec<ClipDesc>,
+    /// Knobs the scene declared with `params{}`: range, default and the value used for this build.
+    #[serde(default, deserialize_with = "params_map")]
+    pub params: BTreeMap<String, ParamDecl>,
+}
+
+/// One declared knob: a number in [min, max]. `value` is what this build used.
+#[derive(Deserialize, Serialize, Debug, Clone)]
+pub struct ParamDecl {
+    pub default: f64,
+    pub min: f64,
+    pub max: f64,
+    pub value: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub describe: Option<String>,
+}
+
+/// An empty Lua table arrives as an empty sequence; accept it as an empty map.
+fn params_map<'de, D: serde::Deserializer<'de>>(d: D) -> Result<BTreeMap<String, ParamDecl>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    #[allow(dead_code)]
+    enum M {
+        Map(BTreeMap<String, ParamDecl>),
+        Empty(Vec<serde::de::IgnoredAny>),
+    }
+    Ok(match M::deserialize(d)? {
+        M::Map(m) => m,
+        M::Empty(_) => BTreeMap::new(),
+    })
 }
 
 /// Animation clip, already sampled at a fixed rate by the prelude.

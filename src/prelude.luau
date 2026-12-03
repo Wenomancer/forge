@@ -1738,7 +1738,67 @@ end
 
 -- ------------------------------------------------------------ finalize (called by forge)
 
+-- Knobs: `local P = params{ leg = { 1.0, 0.8, 1.2, "leg length" }, ... }` declares numbers with
+-- { default, min, max, describe } (or named fields) and returns their values. Values come from the
+-- command line (`--param leg=1.1`, `--params file.json`); a value outside its range or an undeclared
+-- name is an error, never clamped. `forge params scene.luau` prints the declaration as JSON.
+local PARAM_OVERRIDES = __PARAMS or {}
+local PARAM_DECL = {}
+local params_called = false
+function params(decl)
+	if params_called then
+		error("params{} may only be called once per scene", 2)
+	end
+	params_called = true
+	if type(decl) ~= "table" then
+		error("params{ name = { default, min, max, \"what it does\" }, ... }", 2)
+	end
+	local names = {}
+	for k in pairs(decl) do
+		if type(k) ~= "string" then
+			error("params: every knob needs a name (name = { default, min, max })", 2)
+		end
+		table.insert(names, k)
+	end
+	table.sort(names)
+	local out = {}
+	for _, k in ipairs(names) do
+		local d = decl[k]
+		if type(d) ~= "table" then
+			error("params: '" .. k .. "' must be { default, min, max }", 2)
+		end
+		local def, lo, hi = d.default or d[1], d.min or d[2], d.max or d[3]
+		local desc = d.describe or d[4]
+		if not (isnum(def) and isnum(lo) and isnum(hi)) or lo > hi or def < lo or def > hi then
+			error("params: '" .. k .. "' needs numbers with min <= default <= max", 2)
+		end
+		local v = def
+		local o = PARAM_OVERRIDES[k]
+		if o ~= nil then
+			if o < lo - 1e-9 or o > hi + 1e-9 then
+				error("param '" .. k .. "' = " .. tostring(o) .. " is outside " .. tostring(lo) .. " .. " .. tostring(hi), 2)
+			end
+			v = o
+		end
+		out[k] = v
+		PARAM_DECL[k] = { default = def, min = lo, max = hi, value = v, describe = desc }
+	end
+	for k in pairs(PARAM_OVERRIDES) do
+		if decl[k] == nil then
+			error("unknown param '" .. tostring(k) .. "' (declared: " .. table.concat(names, ", ") .. ")", 2)
+		end
+	end
+	return setmetatable(out, {
+		__index = function(_, k)
+			error("params: '" .. tostring(k) .. "' is not declared", 2)
+		end,
+	})
+end
+
 function __finalize(ret)
+	if next(PARAM_OVERRIDES) ~= nil and not params_called then
+		error("--param given, but the scene declares no params{}", 0)
+	end
 	if ret == nil then
 		error("the scene script must end with 'return <node>' (e.g. return group{ ... })", 0)
 	end
@@ -1758,5 +1818,5 @@ function __finalize(ret)
 	else
 		error("the scene script returned a " .. type(ret) .. "; return a node", 0)
 	end
-	return { root = root, materials = MATS, clips = CLIPS }
+	return { root = root, materials = MATS, clips = CLIPS, params = PARAM_DECL }
 end
