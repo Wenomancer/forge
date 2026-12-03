@@ -339,10 +339,12 @@ impl Renderer {
         let c = (sc.bmin + sc.bmax) * 0.5;
         let r = ((sc.bmax - sc.bmin).length() * 0.5).max(0.05);
         // light
-        let key = Vec3::new(0.55, 1.0, 0.75).normalize();
+        let key = KEY_LIGHT.normalize();
+        // sprites: shadows come from a steeper light, so the ground shadow stays short and fits in the cell
+        let sun = if o.transparent.is_some() { SPRITE_SHADOW_LIGHT.normalize() } else { key };
         let lr = r * 2.2;
         let lc = Vec3::new(c.x, (c.y + sc.ground_y) * 0.5, c.z);
-        let lview = look_at(lc + key * lr * 2.5, lc, if key.y.abs() > 0.99 { Vec3::Z } else { Vec3::Y });
+        let lview = look_at(lc + sun * lr * 2.5, lc, if sun.y.abs() > 0.99 { Vec3::Z } else { Vec3::Y });
         let lproj = ortho_proj(-lr, lr, -lr, lr, 0.01, lr * 6.0);
         let light_vp = lproj * lview;
         let shadow_size = 2048u32;
@@ -566,6 +568,11 @@ pub fn orbit_cam(bmin: Vec3, bmax: Vec3, yaw_deg: f32, pitch_deg: f32, aspect: f
 
 /// Orthographic camera for sprites: looks at `target` from yaw/pitch with a square window of
 /// half size `half` metres.
+/// Direction towards the key light (world space, not normalised); shadows fall away from it.
+pub const KEY_LIGHT: Vec3 = Vec3::new(0.55, 1.0, 0.75);
+/// Shadow direction for transparent (sprite) renders: from the same side as the key light, but steeper.
+pub const SPRITE_SHADOW_LIGHT: Vec3 = Vec3::new(0.22, 1.0, 0.3);
+
 pub fn sprite_cam(target: Vec3, yaw_deg: f32, pitch_deg: f32, half: f32, reach: f32) -> Camera {
     let (yaw, pitch) = (yaw_deg.to_radians(), pitch_deg.to_radians());
     let dir = Vec3::new(yaw.sin() * pitch.cos(), pitch.sin(), yaw.cos() * pitch.cos());

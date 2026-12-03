@@ -606,8 +606,26 @@ fn run() -> Result<()> {
             // window: centred horizontally on the turning axis, vertically on the extent
             let axis = glam::Vec3::new(0.0, (lo.y + hi.y) * 0.5, 0.0);
             let probe = render::sprite_cam(axis, 0.0, pitch, 1.0, reach);
+            // frame on the posed vertices in every facing, and on where their ground shadows fall (the shadow
+            // light is fixed in the world while the model turns), so nothing is cut at the cell edge
+            let mut frame_pts: Vec<glam::Vec3> = Vec::new();
+            let sun = render::SPRITE_SHADOW_LIGHT.normalize();
+            for pose in &poses {
+                let pts = b.points_with(pose);
+                let step = (pts.len() / 6000).max(1);
+                for &a in &angles {
+                    let r = glam::Mat4::from_rotation_y(a.to_radians());
+                    for v in pts.iter().step_by(step) {
+                        let w = r.transform_point3(*v);
+                        frame_pts.push(w);
+                        if shadow > 0.0 {
+                            frame_pts.push(w - sun * ((w.y - lo.y) / sun.y));
+                        }
+                    }
+                }
+            }
             let (mut xm, mut y0, mut y1) = (0.0f32, f32::MAX, f32::MIN);
-            for p in &all {
+            for p in &frame_pts {
                 let v = render::view_xy(&probe, *p);
                 xm = xm.max(v.x.abs());
                 y0 = y0.min(v.y);

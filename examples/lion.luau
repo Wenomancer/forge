@@ -22,11 +22,11 @@ local rig = quadruped{
 	-- hip, knee, hock, toe pads
 	hind = { { 0.17, 0.80, -0.48 }, { 0.19, 0.46, -0.50 }, { 0.19, 0.30, -0.76 }, { 0.19, 0, -0.505 } },
 }
-walk{ rig = rig, name = "walk", length = 1.2, stride = 0.6, duty = 0.62,
-	center = { front = 0.9, hind = 0.5 }, offset = { hind = 0.03 }, track = { front = 0.14, hind = 0.15 },
-	lift = { front = 0.13, hind = 0.09 }, roll = { front = 40, hind = 35 }, curl = { front = 95, hind = 45 },
-	bob = 0.012, blade = 0.03, blade_swing = 10, body_roll = 3, yaw = 3, shift = 0.012,
-	head = 8, nod = 4, tail = { sway = 14, lag = 0.1, bounce = 3 } }
+walk{ rig = rig, name = "walk", length = 1.2, stride = 0.75, duty = 0.62,
+	center = { front = 0.9, hind = 0.5 }, offset = { hind = -0.15 }, track = { front = 0.14, hind = 0.15 },
+	lift = { front = 0.13, hind = 0.11 }, roll = { front = 40, hind = 35 }, curl = { front = 95, hind = 45 },
+	bob = 0.02, blade = 0.05, blade_swing = 10, body_roll = 4.5, yaw = 3.5, shift = 0.025,
+	head = 22, nod = 5, tail = { sway = 14, lag = 0.05, bounce = 4 } }
 
 return group{ name = "lion",
 	rig,

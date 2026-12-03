@@ -119,8 +119,8 @@ local rig = quadruped{                                    -- world positions (m)
   blade = {0.14, 0.98, 0.33},                             -- top of the shoulder blade
   hind  = { {0.17, 0.80, -0.48}, {0.19, 0.46, -0.50}, {0.19, 0.30, -0.76}, {0.19, 0, -0.505} }, -- hip, knee, hock, toe pads
 }
-walk{ rig = rig, stride = 0.6, center = {front = 0.9, hind = 0.5}, offset = {hind = 0.03}, track = {front = 0.14, hind = 0.15},
-      lift = {front = 0.13, hind = 0.09}, head = 8 }
+walk{ rig = rig, stride = 0.75, center = {front = 0.9, hind = 0.5}, offset = {hind = -0.15}, track = {front = 0.14, hind = 0.15},
+      lift = {front = 0.13, hind = 0.11}, bob = 0.02, blade = 0.05, head = 22 }
 return group{ name = "lion", rig,                          -- the rig sits in the top group, no offset
   sculpt{ name = "body", skin = "hips", bone = "spine", voxel = 0.01, tris = 18000,
     S.ellipsoid{ bone = "scapula_L", at = ..., r = ..., mirror = "x" },   -- each part says which bone carries it
@@ -142,13 +142,20 @@ return group{ name = "lion", rig,                          -- the rig sits in th
   - Paws: each is planted for `duty` of the cycle and slides back `stride` m under the body. `center` places the
     stance (0 = around the rest paw, 1 = under the shoulder/hip), `offset` moves it forward (m), `track` = the paws'
     distance from the middle. At toe-off the heel lifts `roll`° about the toe pads (35-40). In the swing the
-    wrist/hock rises `lift` m first and travels forward after, while the paw flexes `curl`° against the forearm/shin
-    (front 90-100, hind 40-50: toes trailing), then it opens and lands flat. Legs follow by two-bone IK in 3D.
+    wrist/hock rises `lift` m in the first 30%, stays up while it travels forward, reaches a little past the
+    landing spot by 85% and drifts back onto it, then comes down (the paw is nearly still over the ground as it
+    lands). The paw flexes `curl`° against the forearm/shin by 30% (front 90-100, hind 40-50: toes trailing),
+    stays folded to 50% and opens by 85%; the toes keep at least 60% of `lift` off the ground through mid-swing.
+    Legs follow by two-bone IK in 3D. Move the hind stance back (`offset = {hind = -0.1..-0.2}`) so the hind paws
+    push off behind the hip instead of being tucked under the belly.
   - Body: withers and hips each rise `bob` m as their legs pass under them (the back pitches), roll `body_roll`°
     towards the swinging legs, the spine bends `yaw`°, the body shifts `shift` m over the supporting side, the chest
     sinks `blade` m between the shoulder blades in the stance (the blade top stands out) and each blade swings
-    `blade_swing`° with its leg. `head` lowers the head (deg), `nod` dips it after each front footfall.
-  - Tail: swings `sway`° at the tip, each segment `lag` of a cycle behind the one before, with a little `bounce`.
+    `blade_swing`° with its leg. `head` lowers the neck (deg; the head turns back up 45% of it, so the face
+    looks ahead), `nod` dips it just after each front footfall. Visible at sprite size: bob 0.02, blade 0.05,
+    body_roll 4-5, shift 0.025 (bob is checked: under 5% of the hip height).
+  - Tail: swings `sway`° at the tip, each segment `lag` seconds behind the one before (0.04-0.06), and bounces
+    `bounce`° against the hips' rise and fall (it follows them a quarter beat late).
   - Numbers per leg can be `{front =, hind =}`. `phase` = touch-down of each paw (fraction of the cycle); the default
     is a lateral-sequence walk (hind_L 0, front_L 0.25, hind_R 0.5, front_R 0.75).
   - A stride the planted legs cannot reach is an error that says the longest one that works.
@@ -177,8 +184,9 @@ forge api                    # this text
 `forge sprites` writes a 2D sprite sheet: transparent frames, one row per facing (S = towards the viewer, E = screen
 right; 2 dirs = E, W), one column per clip frame, an orthographic camera at `--pitch` (0 side view, 30 isometric, 90
 top-down) and the model turned about its origin, so the light is the same in every row and the origin (feet) stays at
-`pivot_px` in every frame. Next to it: `.sprites.json` (frame size, pivot, fps, facing per row) and a
-`.sprites.preview.png` on a checkerboard to look at.
+`pivot_px` in every frame. The frame fits every pose in every facing, and the ground shadow (`--shadow` opacity,
+cast short from a steep light), so nothing is cut at the cell edge. Next to it: `.sprites.json` (frame size, pivot,
+fps, facing per row) and a `.sprites.preview.png` on a checkerboard to look at.
 `--pixel` makes pixel art: each pixel is a 4×4 block of the render that is either the model (if it covers half the
 block: its mean colour), a flat shadow pixel or empty (no anti-aliasing, alpha only 0, 255 or the shadow), a one-pixel
 outline (`shade` = a darker shade of the colour it borders) and one palette of `--colors` shared by every frame and

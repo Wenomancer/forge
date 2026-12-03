@@ -1320,7 +1320,7 @@ function walk(p)
 			fail("tail must be { sway =, lag =, bounce = }")
 		end
 		local tsway = num(tp.sway, 18, "tail.sway")
-		local tlag = num(tp.lag, 0.1, "tail.lag")
+		local tlag = num(tp.lag, 0.05, "tail.lag") / T -- seconds per segment -> cycles
 		local tbounce = num(tp.bounce, 3, "tail.bounce")
 		local phase = { hind_L = 0, front_L = 0.25, hind_R = 0.5, front_R = 0.75 }
 		if p.phase ~= nil then
@@ -1508,34 +1508,39 @@ function walk(p)
 					local J0, _, R20, R30 = stance_solve(leg, duty - 1e-6, S0, Rp0)
 					local J1, _, R21, R31 = stance_solve(leg, 0, S1, Rp1)
 					local q0, q1 = to_euler(mmul(mT(R20), R30)), to_euler(mmul(mT(R21), R31))
-					-- up first (the joint rises behind the body while the paw folds), then forward with a slight
-					-- overshoot, then down onto the landing spot
-					local pr = smooth((s - 0.1) / 0.75)
-					pr = pr + 0.04 * math.sin(math.pi * math.clamp((s - 0.55) / 0.45, 0, 1))
+					-- the joint rises quickly, stays up while it travels forward, reaches a little past the landing
+					-- spot by 85% and drifts back onto it (nearly still over the ground), then comes down
+					local up = smooth(s / 0.3) * (1 - smooth((s - 0.7) / 0.3))
+					local pr = smooth((s - 0.05) / 0.78)
+					pr = pr + 0.06 * math.sin(math.pi * math.clamp((s - 0.55) / 0.45, 0, 1))
 					W = {
 						J0[1] + (J1[1] - J0[1]) * pr + leg.sx * 0.02 * math.sin(math.pi * s),
-						J0[2] + (J1[2] - J0[2]) * smooth(s) + lift[leg.kind] * math.sin(math.pi * s ^ 0.6),
+						J0[2] + (J1[2] - J0[2]) * smooth(s) + lift[leg.kind] * up,
 						J0[3] + (J1[3] - J0[3]) * pr,
 					}
+					-- the paw folds fully by 30%, stays folded through mid-swing and opens between 50% and 85%
 					local flex = curl[leg.kind]
 					local fx
-					if s < 0.35 then
-						fx = q0[1] + (flex - q0[1]) * smooth(s / 0.35)
-					elseif s < 0.8 then
-						fx = flex + (q1[1] - flex) * smooth((s - 0.35) / 0.45)
+					if s < 0.3 then
+						fx = q0[1] + (flex - q0[1]) * smooth(s / 0.3)
+					elseif s < 0.5 then
+						fx = flex
 					else
-						fx = q1[1]
+						fx = flex + (q1[1] - flex) * smooth((s - 0.5) / 0.35)
 					end
+					-- the toes stay clear of the ground: 60% of the lift from a quarter of the swing until 82%, so the
+					-- paw comes down only at the end, over its landing spot
+					local clear = math.max(0.012, 0.6 * lift[leg.kind] * smooth(s / 0.25) * (1 - smooth((s - 0.82) / 0.18)))
 					local local3 = euler(fx, q0[2] + (q1[2] - q0[2]) * s, q0[3] + (q1[3] - q0[3]) * s)
 					-- keep the dangling toes off the ground: raise the joint and solve again
 					for _ = 1, 3 do
 						R1, R2 = ik(leg, S, Rp, W)
 						R3 = mmul(R2, local3)
 						local toe = vadd(ik_end(leg, S, W), mv(R3, vsub(leg.P[4], leg.P[3])))
-						if toe[2] >= 0.012 then
+						if toe[2] >= clear then
 							break
 						end
-						W[2] = W[2] + 0.012 - toe[2]
+						W[2] = W[2] + clear - toe[2]
 					end
 				end
 				out[leg.bones[1]] = { rot = to_euler(mmul(mT(Rp), R1)) }
@@ -1544,6 +1549,8 @@ function walk(p)
 			end
 			-- neck: lowered head, nod after each front footfall, steadied against the body's yaw
 			out.neck = { rot = { headlow + nod * math.cos(2 * TWO_PI * cyc(t, phase.front_L + 0.05)), math.deg(b.yaw_h) * 0.7, 0 } }
+			-- the head turns back up part of the way, so the face looks ahead instead of at the ground
+			out.head = { rot = { -0.45 * headlow, 0, 0 } }
 			-- tail: swing increasing towards the tip, each segment lagging the one before
 			local n = #info.tail
 			local wsum = 0
@@ -1624,6 +1631,7 @@ function walk(p)
 			end
 		end
 		table.insert(spec, { node = "neck", rot = track_of("neck", "rot") })
+		table.insert(spec, { node = "head", rot = track_of("head", "rot") })
 		for _, name in ipairs(info.tail) do
 			table.insert(spec, { node = name, rot = track_of(name, "rot") })
 		end

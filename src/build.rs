@@ -687,6 +687,21 @@ impl Built {
         any.then_some((lo, hi))
     }
 
+    /// Every vertex of the scene in a pose (world space), for tight framing.
+    pub fn points_with(&self, worlds: &[Mat4]) -> Vec<Vec3> {
+        let mut out = Vec::new();
+        for (pi, p) in self.parts.iter().enumerate() {
+            for s in &p.subs {
+                if p.skin.is_some() {
+                    out.extend(self.sub_world(pi, s, worlds).pos);
+                } else {
+                    out.extend(s.mesh.pos.iter().map(|v| worlds[pi].transform_point3(*v)));
+                }
+            }
+        }
+        out
+    }
+
     #[allow(dead_code)]
     pub fn tri_count(&self) -> usize {
         self.parts.iter().flat_map(|p| p.subs.iter()).map(|s| s.mesh.tri_count()).sum()
