@@ -1132,6 +1132,16 @@ local function rotz(a)
 	return { { c, -s, 0 }, { s, c, 0 }, { 0, 0, 1 } }
 end
 local MI = { { 1, 0, 0 }, { 0, 1, 0 }, { 0, 0, 1 } }
+-- rotation by angle a (radians) about the unit axis k (Rodrigues)
+local function axis_rot(k, a)
+	local c, s, x, y, z = math.cos(a), math.sin(a), k[1], k[2], k[3]
+	local t = 1 - c
+	return {
+		{ t * x * x + c, t * x * y - s * z, t * x * z + s * y },
+		{ t * x * y + s * z, t * y * y + c, t * y * z - s * x },
+		{ t * x * z - s * y, t * y * z + s * x, t * z * z + c },
+	}
+end
 -- forge's rot = {x, y, z} degrees means Rz * Ry * Rx
 local function euler(x, y, z)
 	return mmul(rotz(math.rad(z)), mmul(roty(math.rad(y)), rotx(math.rad(x))))
@@ -1205,7 +1215,7 @@ function quadruped(p)
 		local chest = bone{ name = "chest", at = vsub(C, SP), neck, leg("front", "_L", 1, C), leg("front", "_R", -1, C) }
 		local spine = bone{ name = "spine", at = vsub(SP, H), chest }
 		local kids = { spine, leg("hind", "_L", 1, H), leg("hind", "_R", -1, H) }
-		local tails = {}
+		local tails, tail_dir = {}, {}
 		if p.tail ~= nil then
 			if type(p.tail) ~= "table" or #p.tail < 1 then
 				fail("tail must be a list of points from the base to the tip")
@@ -1225,11 +1235,21 @@ function quadruped(p)
 				tails[i] = "tail" .. i
 			end
 			table.insert(kids, node)
+			-- each bone's rest direction (towards the next point; the tip keeps the last segment's)
+			for i = 1, #pts do
+				if i < #pts then
+					tail_dir[i] = vnorm(vsub(pts[i + 1], pts[i]))
+				elseif i > 1 then
+					tail_dir[i] = vnorm(vsub(pts[i], pts[i - 1]))
+				else
+					tail_dir[i] = vnorm(vsub(pts[i], H))
+				end
+			end
 		end
 		kids.name = "hips"
 		kids.at = H
 		local root = bone(kids)
-		RIGS[root] = { H = H, SP = SP, C = C, N = N, HD = HD, legs = legs, tail = tails }
+		RIGS[root] = { H = H, SP = SP, C = C, N = N, HD = HD, legs = legs, tail = tails, tail_dir = tail_dir }
 		return root
 	end)
 	if not ok then
@@ -1596,7 +1616,8 @@ function walk(p)
 			out.neck = { rot = { na, nyaw, 0 } }
 			local look = rotx(math.rad(0.55 * headlow + 0.6 * nod * beat))
 			out.head = { rot = to_euler(mmul(mT(mmul(b.Rc, euler(na, nyaw, 0))), look)) }
-			-- tail: swing increasing towards the tip, each segment lagging the one before
+			-- tail: a chain. Each bone swings sideways about the axis across its own segment (a hanging
+			-- segment swings about Z, a level one about Y), more towards the tip, each lagging the one before.
 			local n = #info.tail
 			local wsum = 0
 			for i = 1, n do
@@ -1604,11 +1625,14 @@ function walk(p)
 			end
 			for i, name in ipairs(info.tail) do
 				local w = (1 + i) / math.max(wsum, 1)
-				out[name] = { rot = {
-					tbounce * w * n / 2 * math.sin(2 * TWO_PI * (cyc(t, phase.hind_L + duty / 2) - tlag * i)),
-					tsway * w * math.sin(TWO_PI * (cyc(t, phase.hind_L) - tlag * i)),
-					0,
-				} }
+				local d = info.tail_dir[i] or { 0, 0, -1 }
+				local k = vnorm(vcross({ 1, 0, 0 }, d))
+				if vlen(k) < 0.5 then
+					k = { 0, 1, 0 }
+				end
+				local sw = math.rad(tsway * w * math.sin(TWO_PI * (cyc(t, phase.hind_L) - tlag * i)))
+				local bo = math.rad(tbounce * w * n / 2 * math.sin(2 * TWO_PI * (cyc(t, phase.hind_L + duty / 2) - tlag * i)))
+				out[name] = { rot = to_euler(mmul(axis_rot(k, sw), rotx(bo))) }
 			end
 			POSE[key] = out
 			return out

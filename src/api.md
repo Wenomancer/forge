@@ -113,14 +113,16 @@ moving parts (it was left out of the moving group), and when a part ends up hang
 A sculpt can be skinned: its surface follows a skeleton of `bone{}` nodes instead of moving in one piece.
 ```lua
 local rig = quadruped{                                    -- world positions (m) of the joints, left legs (+X)
-  hips = {0, 0.86, -0.46}, spine = {0, 0.86, -0.08}, chest = {0, 0.88, 0.30}, neck = {0, 1.02, 0.52}, head = {0, 1.22, 0.86},
-  tail = { {0, 0.96, -0.64}, {0, 0.74, -0.86}, {0, 0.52, -0.98}, {0, 0.40, -1.06} },   -- base to tip
-  front = { {0.18, 0.80, 0.36}, {0.19, 0.50, 0.30}, {0.18, 0.14, 0.45}, {0.18, 0, 0.67} },  -- shoulder, elbow, wrist, toe pads
-  blade = {0.14, 0.98, 0.33},                             -- top of the shoulder blade
-  hind  = { {0.17, 0.80, -0.48}, {0.19, 0.46, -0.50}, {0.19, 0.30, -0.76}, {0.19, 0, -0.505} }, -- hip, knee, hock, toe pads
-}
-walk{ rig = rig, stride = 0.75, center = {front = 0.9, hind = 0.5}, offset = {hind = -0.2}, track = {front = 0.14, hind = 0.15},
-      lift = {front = 0.13, hind = 0.12}, bob = 0.02, blade = 0.05, head = 16 }
+  hips = {0, 0.91, -0.46}, spine = {0, 0.91, -0.08}, chest = {0, 0.93, 0.30}, neck = {0, 1.07, 0.52}, head = {0, 1.27, 0.86},
+  tail = { {0, 1.01, -0.64}, {0, 0.896, -0.766}, {0, 0.77, -0.865}, {0, 0.64, -0.94}, {0, 0.525, -1.001},
+           {0, 0.443, -1.075}, {0, 0.412, -1.16} },       -- base to tip: one smooth curve, 6-7 bones bend like a chain
+  front = { {0.18, 0.85, 0.36}, {0.19, 0.55, 0.30}, {0.18, 0.14, 0.45}, {0.18, 0, 0.67} },  -- shoulder, elbow, wrist, toe pads
+  blade = {0.14, 1.03, 0.33},                             -- top of the shoulder blade
+  hind  = { {0.17, 0.85, -0.48}, {0.19, 0.51, -0.44}, {0.19, 0.33, -0.66}, {0.19, 0, -0.54} }, -- hip, knee, hock, toe pads
+}  -- a high hock over a near-upright metatarsus stands; a low hock far behind the paw reads as a crouch/stalk
+walk{ rig = rig, stride = 0.75, center = {front = 0.7, hind = 0.5}, offset = {hind = -0.1}, track = {front = 0.14, hind = 0.15},
+      lift = {front = 0.13, hind = 0.12}, roll = {front = 30, hind = 35}, bob = 0.02, blade = 0.05, head = 10,
+      tail = {sway = 30, lag = 0.05, bounce = 4} }
 return group{ name = "lion", rig,                          -- the rig sits in the top group, no offset
   sculpt{ name = "body", skin = "hips", bone = "spine", voxel = 0.01, tris = 18000,
     S.ellipsoid{ bone = "scapula_L", at = ..., r = ..., mirror = "x" },   -- each part says which bone carries it
@@ -156,8 +158,10 @@ return group{ name = "lion", rig,                          -- the rig sits in th
     joint follows only 30% of the withers' rise and fall, `nod` dips it 0.4 cm per degree just after each front
     footfall, and the neck bends to put it there while the head keeps one downward look (55% of `head`). Visible
     at sprite size: bob 0.02, blade 0.05, body_roll 4-5, shift 0.025 (bob is checked: under 5% of the hip height).
-  - Tail: swings `sway`° at the tip, each segment `lag` seconds behind the one before (0.04-0.06), and bounces
-    `bounce`° against the hips' rise and fall (it follows them a quarter beat late).
+  - Tail: a chain. `sway`° in total, split over the bones with more towards the tip, each bone `lag` seconds behind
+    the one before (0.04-0.06); every bone swings about the axis across its own segment, so a hanging tail swings
+    sideways instead of twisting. sway 30 on a 0.85 m lion tail moves the tip about ±9 cm. It also bounces
+    `bounce`° against the hips' rise and fall (a quarter beat late).
   - Numbers per leg can be `{front =, hind =}`. `phase` = touch-down of each paw (fraction of the cycle); the default
     is a lateral-sequence walk (hind_L 0, front_L 0.25, hind_R 0.5, front_R 0.75).
   - A stride the planted legs cannot reach is an error that says the longest one that works.
