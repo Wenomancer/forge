@@ -48,3 +48,5 @@
   - 8'i iNaturalist "erkek" etiketli, CC0/CC-BY; lisans, atıf ve kaynak kayıtlı.
   - c0 CC0. c2 CC BY-SA, yalnız test.
 - 2026-12-03 — Adım boyu (`stride`) ayarı denendi ve çıkarıldı: duruşu değiştirmiyor. Bükük bacaklar iskeletin eklem yüksekliklerinden geliyor.
+- 2026-12-03 — **Siluet örtüşmesi doydu:** gerçek aslanlar birbirine ortalama %58 benziyor, bizimki %64,6. Aslanın şekli için silueti artırmaya çalışmak bırakıldı. Sıradaki kalite ölçütü görünüş: kürk, yele, yüz ve renk; DINOv2 benzerliği ve insan gözü.
+- 2026-12-03 — Varsayılanı fotoğraftan öğrenirken ayar seti ve test seti ayrı tutulur (`popfit.py` ayar setinde, `evaluate.py --set` test setinde). Test setinde ayarlanan sonuç kabul edilmez.

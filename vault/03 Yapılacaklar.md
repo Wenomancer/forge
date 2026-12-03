@@ -1,7 +1,7 @@
 # Yapılacaklar
 
 ## Şimdi
-- [ ] Yürüyüş duruşu: gerçek aslanlarda bacaklar sütun gibi dik, bizimki bükük ve sinsi. Bu 10 fotoğrafta en büyük siluet farkı. İskelette omuz/kalça yüksekliği ile bacak zinciri oranını düzelt; bir `stance` ayarı olarak aileye ekle.
+- [ ] Görünüş kalitesi (siluet doydu): gövdeye kısa kürk kartları, yüz detayı, yelede daha ince tutam dokusu; görünüş benzerliği (DINOv2) + sahibin gözüyle ölçülür
 - [ ] Boy/uzunluk ölçeklenince yürüyüşte ayak kayıyor (`height=0.85 length=1.2` → 14 cm). walk{} hızı grup ölçeğini hesaba katmalı.
 - [ ] Yele: göğse inen kütle hâlâ az. Gerçek yeleler dirseğe kadar iniyor.
 - [ ] Kart dokusu türleri: `leaf`, `feather` (ağaç testi ve kuşlar için).
@@ -24,6 +24,7 @@
 - [ ] MCP sarmalayıcı (look/build/render araç olarak)
 
 ## Bitti
+- [x] 2026-12-03 akşam `walk{ rise }` + `stance` (ölçüldü, varsayılan 0), `ml/popfit.py` (fotoğraf kümesinden varsayılan öğrenme), ayar seti 16 foto, siluet tavanı ölçüldü (f4c92ef)
 - [x] 2026-12-03 Motora saç kartları (doku, saydamlık, MSAA kapsaması, gölge, glb MASK) (93dbb46); yele v9 kartlarla, çam ağacı katmanları düzeltildi (43d5090); muzzle/leg/depth/ruff ayarları; işe özel ışık ve kamera; veri v2/v3 + yeniden eğitim; gerçek test seti (10 foto) ve `ml/evaluate.py` (7e0cd36)
 - [x] 2026-12-03 ML döngüsü: SAM 2 kesme, CMA-ES fotoğraf uydurma, 2.000 aslanlık veri, resimden ayara modeli (R² 0,95–0,97 renk/kafa/yele), ağ tahmini + kısa arama (fd03d6d + bu commit); ücretsiz veri kaynakları notu
 - [x] 2026-12-03 GitHub private repo Wenomancer/forge; Khronos validator (0 hata/0 uyarı); Unity ayrı test projesi (glTFast, batchmode, mm uyumu)

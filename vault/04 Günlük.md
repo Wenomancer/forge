@@ -232,3 +232,17 @@
       - "Kafa uzun gibi" görüntüsünün sebebi buydu. Bu dört değer yeni varsayılan oldu: görsel fark büyük, siluet ortalaması +0,2 puan.
     - **Darboğaz:** yürüyüş duruşu (bükük, sinsi bacaklar; gerçeklerde sütun gibi dik) ve göğse inen yele kütlesi. `stride` ayarı denendi, duruşu değiştirmedi, çıkarıldı.
     - Modeller: `forge-ml/models/lion_v2` (en iyi), `lion_v3`. Ölçümler: `forge-ml/runs/eval_v2`, `eval_v3`, `eval_defaults` (sheet.png).
+- **2026-12-03 akşam — duruş ve siluet tavanı:**
+  - `walk{ rise }` + aslana `stance` ayarı (gövde yürürken yüksekte → dik bacak). Ölçüm, 10 test fotoğrafı, varsayılanın ortalama örtüşmesi:
+    - stance −0,04: %63,7; 0: **%64,6**; 0,035: %64,2; 0,07: %62,7.
+    - "Bacaklar bükük" izlenimi silueti belirleyen fark değil; varsayılan 0'da kaldı.
+  - **Fark haritası:** bizde kafa/boyun fazla önde ve yukarıda; gerçeklerde gövdenin alt yarısı (göğüs yelesi, kalın bacak) ve kalça daha dolu.
+  - **Yeni araç `ml/popfit.py`:** bir fotoğraf kümesinden ailenin varsayılan şeklini öğreniyor (CMA-ES, her foto kendi en iyi fazında).
+    - Ayar seti: 160 yeni CC0/CC-BY erkek aslan fotoğrafı indirildi. Otomatik "ayakta" süzgeci (bacak boşlukları) + elle seçim → 16 fotoğraf. Test setiyle ortak foto yok.
+    - Ayar setinde: %60,0 → %63,0. Öğrenilenler: bacak +%24, gövde en derin, yele hacmi +%22, %14 daha yüksek. Bazı ayarlar sınıra dayandı.
+    - **Test setinde doğrulama:** hepsi %65,3 (+0,7, gürültü içinde; özellik ve renk dahil toplam kayıp kötüleşti). Yalnız gövde: %64,5. Kazanç taşınmadı, benimsenmedi.
+  - **Siluet tavanı:**
+    - Bir gerçek aslan başka bir gerçek aslana ortalamada %58,2 benziyor; 25 gerçek aslan içinden en benzeri %73,8.
+    - Bizim varsayılan %64,6; v2 + en iyi faz %67,6.
+    - **Sonuç:** aslanın şekli gerçek aslanların içinde kalıyor. Siluet ölçüsü bireysel fark ve anlık poz yüzünden doymuş.
+    - Bundan sonra kalite görünüşte (kürk, yele, yüz detayı, renk) aranmalı ve siluetle değil, görünüş benzerliği ve insan gözüyle ölçülmeli.
