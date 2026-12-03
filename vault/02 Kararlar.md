@@ -22,4 +22,7 @@
 - 2026-12-03 — Piksel art: render 4x, blok kapsamasıyla sert piksel, tek ortak palet (titreme olmasın), koyu ton kontur; ditheri yok.
 - 2026-12-03 — Sprite gölgesi ayrı, daha dik bir ışıktan (0.22, 1, 0.3): uzun 3B gölgeyi sığdırmak modeli %40 küçültüyordu; kısa gölge + gerçek köşelere göre çerçeve modeli ~%13 küçültüyor, hiçbir şey kesilmiyor.
 - 2026-12-03 — Salınım eğrisi "önce yukarı, sonra ileri, en son aşağı": parmak yüksekliği salınımın %25-82'sinde kaldırmanın %60'ından aşağı inmiyor; ölçüm (glb_pose) eleştirmenin gözünü doğruladıktan sonra değiştirildi.
+- 2026-12-03 — Salınımın yolu parmak yastığına verilir, bilek/topuğa değil: göz parmağı izliyor ve patinin açılması bileğin hızına kendi hızını ekliyor. İleri hareket zeminin çerçevesinde yumuşak başlayıp biter (kalkışta ve inişte pati yere göre duruyor); bilek yeri sayısal olarak (Newton) bulunur.
+- 2026-12-03 — Eleştirmenin ölçüleri motora girdi (sürtünme, fırlama, alçakta en hızlı, damga): aynı hata bir daha göze kalmadan yakalansın. Eşikler gövde boyuna göre (kök yüksekliğinin %5'i) ya da yer hızına göre.
+- 2026-12-03 — Kafa sabitlenir (boyun büker, kafa bakışını korur): kediler kafayı sabit tutar, omuzlar hareket eder.
 

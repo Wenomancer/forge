@@ -7,7 +7,8 @@
 
 ## Sıradaki
 - [ ] Doku/renk atlası: UV'ler hazır; prosedürel doku bake (gürültü renkleri, ton geçişi) PNG olarak glb'ye
-- [ ] Aslan yürüyüşü kalanlar (eleştiri 2): arka bacak hâlâ çömelik duruyor (diz/topuk ~90°) → iskelette topuğu yükselt, metatarsı dikleştir, leğeni 3-5 cm kaldır (heykel parçaları da değişir); kuyruk tek eğri değil çubuk + menteşe gibi (dinlenme eğrisini yumuşat, 5 segment); 48 px'te S/N satırlarında adım okunmuyor
+- [ ] Aslan yürüyüşü kalanlar (eleştiri 2-3): arka bacak hâlâ çömelik (diz/topuk ~90°) → iskelette topuğu yükselt, metatarsı dikleştir, leğeni 3-5 cm kaldır (heykel parçaları da değişir); kuyruk çubuk + menteşe gibi (dinlenme eğrisini yumuşat, 5 segment, bükülme dalgası); kürek kemiği yelenin altında görünmüyor; ön kalkışta dirsek çok geride (üst kol neredeyse yatay; kürek dönüşü/omuz geometrisi); 48 px'te S/N satırlarında adım okunmuyor
+- [ ] (isteğe bağlı) 4. bağımsız eleştiri v4 üzerinde
 - [ ] Deri: dirsek arkasında parlak çizgi, uzanırken omuz/göğüste düz yüzler, dizde topuz, göğüs altında gri leke (ön bacak geride iken), kıvrık pati hacim kaybediyor (bilekte yardımcı kemik ya da düzeltici şekil)
 - [ ] Koşu/tırıs, dönüş, durma/kalkma, bekleme klipleri
 - [ ] İki ayaklı iskelet şablonu + yürüyüş (insan/goblin)
@@ -34,3 +35,4 @@
 - [x] 2026-12-03 Piksel-art sprite: `--pixel`, ortak palet, kontur (57f0cd1)
 - [x] 2026-12-03 Yürüyüş v2: 3B IK, hareketli gövde, kürek kemikleri, kıvrılan pati, gecikmeli kuyruk; derin doğrulamalı bacak kesişme kontrolü (967c832)
 - [x] 2026-12-03 Yürüyüş v3: patiler salınım boyunca havada, iniş yerinde süzülerek basma, arka itme, görünür gövde hareketi, kafa/kuyruk; sprite çerçevesi gölgeyi de sığdırıyor (e873b22)
+- [x] 2026-12-03 Yürüyüş v4: parmak yolu (sürtünme/damga yok), sabit kafa, salınım kontrolleri, daha akıllı kesişme doğrulaması (5cd7370)
