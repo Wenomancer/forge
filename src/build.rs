@@ -189,11 +189,18 @@ struct PendingSkin {
     shift: Vec3,
 }
 
+/// A segment/division count, rounded and checked against its resource limit (crate::limits).
 fn count(x: f32, lo: usize, what: &str) -> Result<usize> {
-    if !x.is_finite() || x < 0.0 {
-        bail!("{what} must be a positive number");
-    }
-    Ok((x.round() as usize).max(lo))
+    use crate::limits::*;
+    let hi = match what {
+        "seg" => SEG_MAX,
+        "rseg" => RSEG_MAX,
+        "bseg" => BSEG_MAX,
+        "div" => DIV_MAX,
+        "smooth" => SMOOTH_MAX,
+        _ => usize::MAX,
+    };
+    crate::limits::count(x, lo, hi, what)
 }
 
 impl Ctx {

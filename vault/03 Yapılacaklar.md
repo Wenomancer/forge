@@ -1,7 +1,7 @@
 # Yapılacaklar
 
 ## Rehber (2026-12-04): sıradaki adımlar, sahibin onayıyla
-- [ ] **1. Kaynak bütçesi + hata kodları + geçersiz girdi testleri** (öneri, onay bekliyor). Kabul: `seg = 100000` < 100 ms ve < 100 MB'ta hata; eski 29 test + yeniler geçer; örnekler ve ev byte düzeyinde aynı
+- [x] **1. Kaynak bütçesi + hata kodları + geçersiz girdi testleri** (2026-12-04): `seg = 100000` 10 ms / 13 MB'ta E_BUDGET; 40/40 test; 5 örnek + ev glb ve rapor byte düzeyinde aynı
 - [ ] 2. Sürümlü JSON IR v1 + ilk bina üreticisi (rehberin ev YAML'ı); destek/temas ilişkisi kontrolü (baseline evdeki ters balkon desteğini yakalamalı)
 - [ ] 3. Oyuna hazır paket: malzemeye göre birleştirme (ev 100 → 6 draw call), LOD0/1/2, collision proxy, paket dosyası (IR, thumbnail, metadata, lisans)
 - [ ] Hareket kontrolü hızı: `motion::depth_into` kaba kuvvet (sandık 14 sn) → BVH

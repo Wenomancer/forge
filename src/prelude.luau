@@ -1,6 +1,10 @@
 -- forge prelude: every constructor returns plain data; Rust turns it into geometry.
 -- Errors point at the caller's line and list the allowed parameters.
 
+-- Resource limits, set by forge from src/limits.rs (the defaults only matter outside forge).
+local LIMIT = __LIMITS
+	or { seg = 512, rseg = 256, bseg = 16, div = 512, smooth = 32, fur = 200000, copies = 10000, fps = 240, frames = 10000, tris = 2000000, nodes = 100000 }
+
 local MATS = {}
 local COLOR_MATS = {}
 
@@ -23,15 +27,17 @@ do
 	NAMED_LIST = table.concat(t, ", ")
 end
 
-local function fail(msg)
-	error(msg, 0)
+-- Errors carry a code tag that forge turns into `error[E_CODE]`: E_PARAM (default), E_BUDGET (a resource
+-- limit), E_GEOMETRY (geometry that cannot be built right, e.g. an outline that crosses itself).
+local function fail(msg, code)
+	error("[" .. (code or "E_PARAM") .. "] " .. msg, 0)
 end
 
 local function isnum(v)
-	return type(v) == "number" and v == v
+	return type(v) == "number" and v == v and v ~= math.huge and v ~= -math.huge
 end
 
-local function num(v, def, name, min)
+local function num(v, def, name, min, max)
 	if v == nil then
 		if def == nil then
 			fail("'" .. name .. "' is required")
@@ -39,10 +45,13 @@ local function num(v, def, name, min)
 		return def
 	end
 	if not isnum(v) then
-		fail("'" .. name .. "' must be a number, got " .. type(v))
+		fail("'" .. name .. "' must be a finite number, got " .. tostring(v))
 	end
 	if min ~= nil and v < min then
 		fail("'" .. name .. "' must be >= " .. tostring(min) .. ", got " .. tostring(v))
+	end
+	if max ~= nil and v > max then
+		fail("'" .. name .. "' = " .. tostring(v) .. " is over the limit of " .. tostring(max) .. " (resource limit)", "E_BUDGET")
 	end
 	return v
 end
@@ -65,8 +74,17 @@ local function v3(v, def, name)
 			return { v[1], v[2], v[3] }
 		end
 	end
-	fail("'" .. name .. "' must be a number or {x, y, z}")
+	fail("'" .. name .. "' must be a finite number or {x, y, z}")
 	return { 0, 0, 0 }
+end
+
+local function nonneg(v, name)
+	for i = 1, 3 do
+		if v[i] < 0 then
+			fail("'" .. name .. "' must not be negative, got {" .. v[1] .. ", " .. v[2] .. ", " .. v[3] .. "} (mirror with scale, not size)")
+		end
+	end
+	return v
 end
 
 local function v2(v, name)
@@ -76,7 +94,7 @@ local function v2(v, name)
 	if type(v) == "table" and #v == 2 and isnum(v[1]) and isnum(v[2]) then
 		return { v[1], v[2] }
 	end
-	fail("'" .. name .. "' must be {a, b}")
+	fail("'" .. name .. "' must be {a, b} (finite numbers)")
 	return { 0, 0 }
 end
 
@@ -95,6 +113,43 @@ local function pts2(v, name, min)
 		fail("'" .. name .. "' needs at least " .. min .. " points")
 	end
 	return out
+end
+
+-- An extrude outline must be a simple polygon: no edge crosses another, and it encloses some area.
+local function orient(p, q, r)
+	return (q[1] - p[1]) * (r[2] - p[2]) - (q[2] - p[2]) * (r[1] - p[1])
+end
+
+local function crosses(a, b, c, d)
+	local o1, o2, o3, o4 = orient(a, b, c), orient(a, b, d), orient(c, d, a), orient(c, d, b)
+	return ((o1 > 0 and o2 < 0) or (o1 < 0 and o2 > 0)) and ((o3 > 0 and o4 < 0) or (o3 < 0 and o4 > 0))
+end
+
+local function simple_outline(pts, name)
+	local n = #pts
+	for i = 1, n do
+		local a, b = pts[i], pts[i % n + 1]
+		for j = i + 2, n do
+			if not (i == 1 and j == n) and crosses(a, b, pts[j], pts[j % n + 1]) then
+				fail(
+					string.format("'%s' outline crosses itself: edge %d-%d crosses edge %d-%d", name, i, i % n + 1, j, j % n + 1),
+					"E_GEOMETRY"
+				)
+			end
+		end
+	end
+	local area, lo, hi = 0, { math.huge, math.huge }, { -math.huge, -math.huge }
+	for i = 1, n do
+		local a, b = pts[i], pts[i % n + 1]
+		area += a[1] * b[2] - b[1] * a[2]
+		lo = { math.min(lo[1], a[1]), math.min(lo[2], a[2]) }
+		hi = { math.max(hi[1], a[1]), math.max(hi[2], a[2]) }
+	end
+	local ext = math.max(hi[1] - lo[1], hi[2] - lo[2])
+	if math.abs(area) * 0.5 <= 1e-12 + 1e-6 * ext * ext then
+		fail("'" .. name .. "' outline has no area: its points are collinear or repeated", "E_GEOMETRY")
+	end
+	return pts
 end
 
 local function pts3(v, name, min)
@@ -193,7 +248,7 @@ function mat(p)
 		p = { color = p }
 	end
 	if type(p) ~= "table" then
-		error("mat: expected a table, e.g. mat{ color = '#aa7744', rough = 0.6 }", 2)
+		error("[E_PARAM] mat: expected a table, e.g. mat{ color = '#aa7744', rough = 0.6 }", 2)
 	end
 	local ok, res = pcall(function()
 		for k in pairs(p) do
@@ -320,7 +375,17 @@ local function add_children(list, v, where, parts)
 	end
 end
 
+-- Nodes are counted as they are made (copies too), so a runaway array or loop stops before it fills memory.
+local NODES = 0
+local function count_node()
+	NODES += 1
+	if NODES > LIMIT.nodes then
+		fail("the scene has more than " .. LIMIT.nodes .. " nodes (resource limit): check array/radial counts and loops", "E_BUDGET")
+	end
+end
+
 local function make_node(p, geo, parts)
+	count_node()
 	local n = {
 		geo = geo,
 		children = {},
@@ -369,7 +434,7 @@ local function ctor(kind, allowed, build)
 			p = {}
 		end
 		if type(p) ~= "table" then
-			error(kind .. ": expected a table, e.g. " .. kind .. "{ ... }", 2)
+			error("[E_PARAM] " .. kind .. ": expected a table, e.g. " .. kind .. "{ ... }", 2)
 		end
 		local ok, res = pcall(function()
 			check_keys(p, allowed)
@@ -431,9 +496,9 @@ end)
 box = ctor("box", { size = true, bevel = true, bseg = true }, function(p)
 	return make_node(p, {
 		kind = "box",
-		size = v3(p.size, 1, "size"),
+		size = nonneg(v3(p.size, 1, "size"), "size"),
 		bevel = num(p.bevel, 0, "bevel", 0),
-		bseg = num(p.bseg, 3, "bseg", 1),
+		bseg = num(p.bseg, 3, "bseg", 1, LIMIT.bseg),
 	})
 end)
 
@@ -445,9 +510,9 @@ cyl = ctor("cyl", { r = true, r2 = true, h = true, seg = true, bevel = true, bse
 		r1 = r,
 		r2 = num(p.r2, r, "r2", 0),
 		h = len or num(p.h, nil, "h", 0),
-		seg = num(p.seg, 32, "seg", 3),
+		seg = num(p.seg, 32, "seg", 3, LIMIT.seg),
 		bevel = num(p.bevel, 0, "bevel", 0),
-		bseg = num(p.bseg, 3, "bseg", 1),
+		bseg = num(p.bseg, 3, "bseg", 1, LIMIT.bseg),
 	})
 	if at then
 		n.t.pos = at
@@ -463,7 +528,7 @@ cone = ctor("cone", { r = true, r2 = true, h = true, seg = true, a = true, b = t
 		r1 = num(p.r, nil, "r", 0),
 		r2 = num(p.r2, 0, "r2", 0),
 		h = len or num(p.h, nil, "h", 0),
-		seg = num(p.seg, 32, "seg", 3),
+		seg = num(p.seg, 32, "seg", 3, LIMIT.seg),
 		bevel = 0,
 		bseg = 1,
 	})
@@ -475,7 +540,7 @@ cone = ctor("cone", { r = true, r2 = true, h = true, seg = true, a = true, b = t
 end)
 
 sphere = ctor("sphere", { r = true, seg = true }, function(p)
-	return make_node(p, { kind = "sphere", r = num(p.r, 0.5, "r", 0), seg = num(p.seg, 32, "seg", 6) })
+	return make_node(p, { kind = "sphere", r = num(p.r, 0.5, "r", 0), seg = num(p.seg, 32, "seg", 6, LIMIT.seg) })
 end)
 
 capsule = ctor("capsule", { r = true, h = true, seg = true, a = true, b = true }, function(p)
@@ -484,7 +549,7 @@ capsule = ctor("capsule", { r = true, h = true, seg = true, a = true, b = true }
 		kind = "capsule",
 		r = num(p.r, nil, "r", 0),
 		h = len or num(p.h, nil, "h", 0),
-		seg = num(p.seg, 24, "seg", 6),
+		seg = num(p.seg, 24, "seg", 6, LIMIT.seg),
 	})
 	if at then
 		n.t.pos = at
@@ -498,8 +563,8 @@ torus = ctor("torus", { R = true, r = true, seg = true, rseg = true }, function(
 		kind = "torus",
 		major = num(p.R, nil, "R", 0),
 		minor = num(p.r, nil, "r", 0),
-		seg = num(p.seg, 48, "seg", 3),
-		rseg = num(p.rseg, 16, "rseg", 3),
+		seg = num(p.seg, 48, "seg", 3, LIMIT.seg),
+		rseg = num(p.rseg, 16, "rseg", 3, LIMIT.rseg),
 	})
 end)
 
@@ -507,7 +572,7 @@ lathe = ctor("lathe", { pts = true, seg = true, smooth = true, closed = true }, 
 	return make_node(p, {
 		kind = "lathe",
 		pts = pts2(p.pts, "pts", 2),
-		seg = num(p.seg, 32, "seg", 3),
+		seg = num(p.seg, 32, "seg", 3, LIMIT.seg),
 		smooth = num(p.smooth, 30, "smooth", 0),
 		closed = bool(p.closed, false, "closed"),
 	})
@@ -516,10 +581,10 @@ end)
 extrude = ctor("extrude", { pts = true, depth = true, bevel = true, bseg = true, smooth = true }, function(p)
 	return make_node(p, {
 		kind = "extrude",
-		pts = pts2(p.pts, "pts", 3),
+		pts = simple_outline(pts2(p.pts, "pts", 3), "pts"),
 		depth = num(p.depth, 0.1, "depth", 0),
 		bevel = num(p.bevel, 0, "bevel", 0),
-		bseg = num(p.bseg, 3, "bseg", 1),
+		bseg = num(p.bseg, 3, "bseg", 1, LIMIT.bseg),
 		smooth = num(p.smooth, 30, "smooth", 0),
 	})
 end)
@@ -544,14 +609,14 @@ tube = ctor("tube", { path = true, r = true, radii = true, seg = true, caps = tr
 		kind = "tube",
 		path = path,
 		radii = radii,
-		seg = num(p.seg, 12, "seg", 3),
+		seg = num(p.seg, 12, "seg", 3, LIMIT.seg),
 		caps = bool(p.caps, true, "caps"),
-		smooth = num(p.smooth, 0, "smooth", 0),
+		smooth = num(p.smooth, 0, "smooth", 0, LIMIT.smooth),
 	})
 end)
 
 plane = ctor("plane", { size = true, div = true }, function(p)
-	return make_node(p, { kind = "plane", size = v2(p.size or { 1, 1 }, "size"), div = num(p.div, 1, "div", 1) })
+	return make_node(p, { kind = "plane", size = v2(p.size or { 1, 1 }, "size"), div = num(p.div, 1, "div", 1, LIMIT.div) })
 end)
 
 -- ------------------------------------------------------------ sculpt (signed distance fields)
@@ -594,7 +659,7 @@ local function part_ctor(shape, allowed, build)
 			p = {}
 		end
 		if type(p) ~= "table" then
-			error("S." .. shape .. ": expected a table", 2)
+			error("[E_PARAM] S." .. shape .. ": expected a table", 2)
 		end
 		local ok, res = pcall(function()
 			for k in pairs(p) do
@@ -649,7 +714,7 @@ S = {
 	-- S.noise{ amp =, size =, kind =, octaves =, seed =, at =, rot = }: displaces every part listed before it
 	noise = function(p)
 		if type(p) ~= "table" then
-			error("S.noise: expected a table, e.g. S.noise{ amp = 0.02, size = 0.1 }", 2)
+			error("[E_PARAM] S.noise: expected a table, e.g. S.noise{ amp = 0.02, size = 0.1 }", 2)
 		end
 		local ok, res = pcall(function()
 			local nd = {}
@@ -701,7 +766,7 @@ S = {
 local CARD_KEYS = { pts = true, w = true, face = true, mat = true, shade = true, mirror = true, tint = true }
 function card(p)
 	if type(p) ~= "table" then
-		error("card: expected a table, e.g. card{ pts = { {0, 1, 0}, {0, 0.8, -0.1} }, w = { 0.06, 0.02 }, face = {0, 0, 1} }", 2)
+		error("[E_PARAM] card: expected a table, e.g. card{ pts = { {0, 1, 0}, {0, 0.8, -0.1} }, w = { 0.06, 0.02 }, face = {0, 0, 1} }", 2)
 	end
 	local ok, res = pcall(function()
 		for k in pairs(p) do
@@ -810,7 +875,7 @@ local function fur_desc(f)
 	end
 	local d = {
 		mat = m,
-		count = num(f.count, 4000, "fur.count", 1),
+		count = num(f.count, 4000, "fur.count", 1, LIMIT.fur),
 		len = { num(len[1], nil, "fur.len[1]", 0.001), num(len[2], nil, "fur.len[2]", 0.001) },
 		w = { num(w[1], nil, "fur.w[1]", 0), num(w[2], nil, "fur.w[2]", 0) },
 		comb = v3(f.comb or { 0, -0.3, -1 }, nil, "fur.comb"),
@@ -846,7 +911,7 @@ sculpt = ctor("sculpt", { voxel = true, parts = true, refine = true, tris = true
 		voxel = num(p.voxel, 0.01, "voxel", 0.0005),
 		parts = parts,
 		refine = num(p.refine, 3, "refine", 0),
-		tris = num(p.tris, 0, "tris", 0),
+		tris = num(p.tris, 0, "tris", 0, LIMIT.tris),
 		noise = noise_desc(p.noise, "noise"),
 	}
 	if n.geo.noise ~= nil and n.geo.noise.kind == "strands" then
@@ -902,6 +967,9 @@ local function deepcopy(v)
 	if type(v) ~= "table" then
 		return v
 	end
+	if v.geo ~= nil and v.children ~= nil then
+		count_node()
+	end
 	local t = {}
 	for k, x in pairs(v) do
 		t[k] = deepcopy(x)
@@ -930,7 +998,7 @@ end
 
 function copy(n, p)
 	if not is_node(n) then
-		error("copy: first argument must be a node", 2)
+		error("[E_PARAM] copy: first argument must be a node", 2)
 	end
 	p = p or {}
 	local ok, res = pcall(function()
@@ -961,12 +1029,12 @@ end
 -- mirror(node, "x") -> { node, mirrored copy }; use it inside a group. Names ending in _L/_R are swapped.
 function mirror(n, axis)
 	if not is_node(n) then
-		error("mirror: first argument must be a node", 2)
+		error("[E_PARAM] mirror: first argument must be a node", 2)
 	end
 	axis = axis or "x"
 	local idx = ({ x = 1, y = 2, z = 3 })[axis]
 	if not idx then
-		error("mirror: axis must be 'x', 'y' or 'z'", 2)
+		error("[E_PARAM] mirror: axis must be 'x', 'y' or 'z'", 2)
 	end
 	local m = deepcopy(n)
 	rename_tree(m)
@@ -989,11 +1057,11 @@ end
 -- array(node, { count = 5, step = {0.3, 0, 0} }) -> list of copies offset by step
 function array(n, p)
 	if not is_node(n) then
-		error("array: first argument must be a node", 2)
+		error("[E_PARAM] array: first argument must be a node", 2)
 	end
 	local ok, res = pcall(function()
 		p = p or {}
-		local count = num(p.count, nil, "count", 1)
+		local count = num(p.count, nil, "count", 1, LIMIT.copies)
 		local step = v3(p.step, nil, "step")
 		local out = {}
 		for i = 0, count - 1 do
@@ -1015,11 +1083,11 @@ end
 -- radial(node, { count = 6, axis = "y", start = 0 }) -> copies rotated around the parent's axis
 function radial(n, p)
 	if not is_node(n) then
-		error("radial: first argument must be a node", 2)
+		error("[E_PARAM] radial: first argument must be a node", 2)
 	end
 	local ok, res = pcall(function()
 		p = p or {}
-		local count = num(p.count, nil, "count", 1)
+		local count = num(p.count, nil, "count", 1, LIMIT.copies)
 		local axis = p.axis or "y"
 		local idx = ({ x = 1, y = 2, z = 3 })[axis]
 		if not idx then
@@ -1199,7 +1267,7 @@ local TRACK_KEYS = { node = true, rot = true, pos = true, scale = true, ease = t
 -- clip{ name = "open", length = 1.2, loop = false, fps = 30, { node = "lid", rot = keys | function(t), pos =, scale =, ease = "inout" }, ... }
 function clip(p)
 	if type(p) ~= "table" then
-		error("clip: expected a table, e.g. clip{ name = 'open', length = 1, { node = 'lid', rot = {...} } }", 2)
+		error("[E_PARAM] clip: expected a table, e.g. clip{ name = 'open', length = 1, { node = 'lid', rot = {...} } }", 2)
 	end
 	local ok, res = pcall(function()
 		for k in pairs(p) do
@@ -1216,8 +1284,11 @@ function clip(p)
 			end
 		end
 		local length = num(p.length, nil, "length", 0.001)
-		local fps = num(p.fps, 30, "fps", 1)
+		local fps = num(p.fps, 30, "fps", 1, LIMIT.fps)
 		local n = math.max(1, math.ceil(length * fps - 1e-6))
+		if n > LIMIT.frames then
+			fail("clip '" .. tostring(p.name) .. "' would have " .. n .. " frames, over the limit of " .. LIMIT.frames .. " (shorten it or lower fps)", "E_BUDGET")
+		end
 		local times = {}
 		for i = 0, n do
 			times[i + 1] = math.min(i / fps, length)
@@ -1395,7 +1466,7 @@ end
 -- shin_L/R, foot_L/R; contacts contact_front_L/R, contact_hind_L/R.
 function quadruped(p)
 	if type(p) ~= "table" then
-		error("quadruped: expected a table", 2)
+		error("[E_PARAM] quadruped: expected a table", 2)
 	end
 	local ok, res = pcall(function()
 		local allowed = { hips = true, spine = true, chest = true, neck = true, head = true, tail = true, front = true, hind = true, blade = true }
@@ -1496,7 +1567,7 @@ end
 -- walk. The clip's `speed` is the ground speed the game should move the animal at.
 function walk(p)
 	if type(p) ~= "table" then
-		error("walk: expected a table", 2)
+		error("[E_PARAM] walk: expected a table", 2)
 	end
 	local ok, res = pcall(function()
 		local KEYS = { "rig", "name", "length", "stride", "lift", "duty", "bob", "nod", "phase", "fps", "center", "roll", "curl",
@@ -1951,16 +2022,16 @@ local PARAM_DECL = {}
 local params_called = false
 function params(decl)
 	if params_called then
-		error("params{} may only be called once per scene", 2)
+		error("[E_PARAM] params{} may only be called once per scene", 2)
 	end
 	params_called = true
 	if type(decl) ~= "table" then
-		error("params{ name = { default, min, max, \"what it does\" }, ... }", 2)
+		error("[E_PARAM] params{ name = { default, min, max, \"what it does\" }, ... }", 2)
 	end
 	local names = {}
 	for k in pairs(decl) do
 		if type(k) ~= "string" then
-			error("params: every knob needs a name (name = { default, min, max })", 2)
+			error("[E_PARAM] params: every knob needs a name (name = { default, min, max })", 2)
 		end
 		table.insert(names, k)
 	end
@@ -1969,18 +2040,18 @@ function params(decl)
 	for _, k in ipairs(names) do
 		local d = decl[k]
 		if type(d) ~= "table" then
-			error("params: '" .. k .. "' must be { default, min, max }", 2)
+			error("[E_PARAM] params: '" .. k .. "' must be { default, min, max }", 2)
 		end
 		local def, lo, hi = d.default or d[1], d.min or d[2], d.max or d[3]
 		local desc = d.describe or d[4]
 		if not (isnum(def) and isnum(lo) and isnum(hi)) or lo > hi or def < lo or def > hi then
-			error("params: '" .. k .. "' needs numbers with min <= default <= max", 2)
+			error("[E_PARAM] params: '" .. k .. "' needs numbers with min <= default <= max", 2)
 		end
 		local v = def
 		local o = PARAM_OVERRIDES[k]
 		if o ~= nil then
 			if o < lo - 1e-9 or o > hi + 1e-9 then
-				error("param '" .. k .. "' = " .. tostring(o) .. " is outside " .. tostring(lo) .. " .. " .. tostring(hi), 2)
+				error("[E_PARAM] param '" .. k .. "' = " .. tostring(o) .. " is outside " .. tostring(lo) .. " .. " .. tostring(hi), 2)
 			end
 			v = o
 		end
@@ -1989,22 +2060,22 @@ function params(decl)
 	end
 	for k in pairs(PARAM_OVERRIDES) do
 		if decl[k] == nil then
-			error("unknown param '" .. tostring(k) .. "' (declared: " .. table.concat(names, ", ") .. ")", 2)
+			error("[E_PARAM] unknown param '" .. tostring(k) .. "' (declared: " .. table.concat(names, ", ") .. ")", 2)
 		end
 	end
 	return setmetatable(out, {
 		__index = function(_, k)
-			error("params: '" .. tostring(k) .. "' is not declared", 2)
+			error("[E_PARAM] params: '" .. tostring(k) .. "' is not declared", 2)
 		end,
 	})
 end
 
 function __finalize(ret)
 	if next(PARAM_OVERRIDES) ~= nil and not params_called then
-		error("--param given, but the scene declares no params{}", 0)
+		error("[E_PARAM] --param given, but the scene declares no params{}", 0)
 	end
 	if ret == nil then
-		error("the scene script must end with 'return <node>' (e.g. return group{ ... })", 0)
+		error("[E_PARAM] the scene script must end with 'return <node>' (e.g. return group{ ... })", 0)
 	end
 	local root
 	if is_node(ret) then
@@ -2020,7 +2091,7 @@ function __finalize(ret)
 		end
 		root = res
 	else
-		error("the scene script returned a " .. type(ret) .. "; return a node", 0)
+		error("[E_PARAM] the scene script returned a " .. type(ret) .. "; return a node", 0)
 	end
 	return { root = root, materials = MATS, clips = CLIPS, params = PARAM_DECL }
 end

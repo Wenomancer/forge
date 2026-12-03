@@ -152,15 +152,15 @@ pub fn check(b: &Built) -> Report {
             }
         }
     }
-    // parts that touch nothing (bounding boxes 2 mm apart from every other part)
+    // parts that touch nothing (bounding boxes 2 mm apart from every other part and from the ground, y = 0)
     if boxes.len() > 1 {
         let tol = Vec3::splat(0.002);
         for (i, (alo, ahi)) in boxes.iter().enumerate() {
-            let touches = boxes.iter().enumerate().any(|(j, (blo, bhi))| {
-                j != i && (alo.cmple(*bhi + tol).all() && blo.cmple(*ahi + tol).all())
-            });
+            let on_ground = alo.y <= tol.y;
+            let touches = on_ground
+                || boxes.iter().enumerate().any(|(j, (blo, bhi))| j != i && (alo.cmple(*bhi + tol).all() && blo.cmple(*ahi + tol).all()));
             if !touches {
-                warnings.push(format!("'{}' is floating: it does not touch any other part", part_list[i].path));
+                warnings.push(format!("'{}' is floating: it touches neither another part nor the ground", part_list[i].path));
             }
         }
     }

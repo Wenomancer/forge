@@ -259,3 +259,24 @@ Views: front, back, side (+X), otherside (-X), top, bottom, iso, isoback.
 Clay mode shows back faces in magenta (inside-out or open geometry). UV mode shows a checker (8 squares per
 repeat): squares should look square and the same size everywhere; parts without UVs are flat magenta.
 The check report says which parts have no UVs (`"uv"`).
+
+## Errors and limits
+Every failure prints `error[E_CODE]: message` on stderr and exits with 1; `forge batch` puts `"code"` in the job's
+JSON line. Script errors carry the file and line. Fix by code:
+| code | meaning |
+|---|---|
+| `E_PARAM` | a constructor got an unknown, missing, wrong-typed, non-finite or out-of-range parameter (the message lists what is allowed) |
+| `E_BUDGET` | a resource limit (below): lower `seg`/`count`/`fps`, use fewer copies, or let `tris` reduce a sculpt |
+| `E_GEOMETRY` | geometry that cannot be built right: an `extrude` outline that crosses itself or has no area (collinear or repeated points), a card whose points coincide, ... |
+| `E_SCRIPT` | the script's own run-time error (nil index, arithmetic on a string, ...) |
+| `E_SYNTAX` | the script does not parse |
+| `E_TIMEOUT` | the script ran over 30 s (an endless loop) |
+| `E_MEMORY` | the script used over 1 GB (a runaway table) |
+| `E_IO` | a file could not be read or written |
+| `E_OTHER` | anything else (command-line usage, renderer) |
+
+Limits (a scene is checked against them before any geometry is made, so a typo cannot exhaust the machine's memory):
+`seg` ≤ 512, torus `rseg` ≤ 256, `bseg` ≤ 16, plane `div` ≤ 512, tube `smooth` ≤ 32, `fur.count` ≤ 200 000,
+`array`/`radial` `count` ≤ 10 000, clip `fps` ≤ 240 and ≤ 10 000 frames per clip, ≤ 100 000 nodes, and about
+≤ 2 000 000 triangles in the whole scene (estimated from the parameters; the error names the heaviest nodes).
+Sizes must not be negative (mirror with `scale` or `mirror()`).

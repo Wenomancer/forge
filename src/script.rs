@@ -1,7 +1,8 @@
 //! Runs a scene script (Luau, sandboxed) and returns the scene description.
 
+use crate::errors::{Code, coded, take_tag};
 use crate::scene::SceneDesc;
-use anyhow::{Result, anyhow};
+use anyhow::Result;
 use mlua::{Function, Lua, LuaSerdeExt, Value, Variadic, VmState};
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -9,10 +10,21 @@ use std::time::{Duration, Instant};
 const PRELUDE: &str = include_str!("prelude.luau");
 const TIMEOUT: Duration = Duration::from_secs(30);
 
+/// The script memory limit; FORGE_SCRIPT_MEMORY_MB lowers it, for tests.
+fn script_memory() -> usize {
+    let max = crate::limits::SCRIPT_MEMORY;
+    std::env::var("FORGE_SCRIPT_MEMORY_MB").ok().and_then(|v| v.parse::<usize>().ok()).filter(|m| *m > 0).map_or(max, |m| (m << 20).min(max))
+}
+
+/// The script time limit; FORGE_SCRIPT_TIMEOUT (seconds) lowers it, for tests.
+fn timeout() -> Duration {
+    std::env::var("FORGE_SCRIPT_TIMEOUT").ok().and_then(|v| v.parse::<f64>().ok()).filter(|s| *s > 0.0).map(Duration::from_secs_f64).map_or(TIMEOUT, |t| t.min(TIMEOUT))
+}
+
 pub type Overrides = serde_json::Map<String, serde_json::Value>;
 
 pub fn run_file(path: &Path, over: &Overrides) -> Result<SceneDesc> {
-    let src = std::fs::read_to_string(path).map_err(|e| anyhow!("cannot read {}: {e}", path.display()))?;
+    let src = std::fs::read_to_string(path).map_err(|e| coded(Code::Io, format!("cannot read {}: {e}", path.display())))?;
     let chunk = path.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "scene".into());
     run_source_with(&src, &chunk, over)
 }
@@ -25,11 +37,12 @@ pub fn run_source(src: &str, chunk_name: &str) -> Result<SceneDesc> {
 /// `over` sets values for knobs the script declares with `params{}` (read by the prelude at load).
 pub fn run_source_with(src: &str, chunk_name: &str, over: &Overrides) -> Result<SceneDesc> {
     let lua = Lua::new();
-    lua.set_memory_limit(2 << 30).map_err(lua_err)?;
+    lua.set_memory_limit(script_memory()).map_err(lua_err)?;
     let start = Instant::now();
+    let limit = timeout();
     lua.set_interrupt(move |_| {
-        if start.elapsed() > TIMEOUT {
-            Err(mlua::Error::runtime("script timed out (30 s): check for endless loops"))
+        if start.elapsed() > limit {
+            Err(mlua::Error::runtime(format!("[E_TIMEOUT] script timed out ({:.0} s): check for endless loops", limit.as_secs_f64())))
         } else {
             Ok(VmState::Continue)
         }
@@ -45,21 +58,53 @@ pub fn run_source_with(src: &str, chunk_name: &str, over: &Overrides) -> Result<
     lua.globals().set("print", print).map_err(lua_err)?;
     let ov = lua.create_table().map_err(lua_err)?;
     for (k, v) in over {
-        let n = v.as_f64().ok_or_else(|| anyhow!("param '{k}' must be a number, got {v}"))?;
+        let n = v.as_f64().ok_or_else(|| coded(Code::Param, format!("param '{k}' must be a number, got {v}")))?;
         ov.set(k.as_str(), n).map_err(lua_err)?;
     }
     lua.globals().set("__PARAMS", ov).map_err(lua_err)?;
+    {
+        use crate::limits::*;
+        let l = lua.create_table().map_err(lua_err)?;
+        for (k, v) in [
+            ("seg", SEG_MAX),
+            ("rseg", RSEG_MAX),
+            ("bseg", BSEG_MAX),
+            ("div", DIV_MAX),
+            ("smooth", SMOOTH_MAX),
+            ("fur", FUR_MAX),
+            ("copies", COPIES_MAX),
+            ("fps", FPS_MAX),
+            ("frames", FRAMES_MAX),
+            ("tris", TRIS_MAX as usize),
+            ("nodes", NODES_MAX),
+        ] {
+            l.set(k, v).map_err(lua_err)?;
+        }
+        lua.globals().set("__LIMITS", l).map_err(lua_err)?;
+    }
     lua.load(PRELUDE).set_name("=forge-prelude").exec().map_err(lua_err)?;
     lua.sandbox(true).map_err(lua_err)?;
     let ret: Value = lua.load(src).set_name(format!("@{chunk_name}")).eval().map_err(lua_err)?;
     let fin: Function = lua.globals().get("__finalize").map_err(lua_err)?;
     let desc_v: Value = fin.call(ret).map_err(lua_err)?;
-    let desc: SceneDesc = lua.from_value(desc_v).map_err(|e| anyhow!("scene data error: {e}"))?;
+    let desc: SceneDesc = lua.from_value(desc_v).map_err(|e| coded(Code::Param, format!("scene data error: {e}")))?;
     Ok(desc)
+}
+
+/// The kind of a Luau error from its variant (syntax, out of memory), looking through wrappers.
+fn lua_kind(e: &mlua::Error) -> Option<Code> {
+    match e {
+        mlua::Error::SyntaxError { .. } => Some(Code::Syntax),
+        mlua::Error::MemoryError(_) => Some(Code::Memory),
+        mlua::Error::CallbackError { cause, .. } => lua_kind(cause),
+        mlua::Error::WithContext { cause, .. } => lua_kind(cause),
+        _ => None,
+    }
 }
 
 fn lua_err(e: mlua::Error) -> anyhow::Error {
     // keep the first line(s) that matter; drop the Rust-side stack noise
+    let kind = lua_kind(&e);
     let s = e.to_string();
     let mut lines: Vec<&str> = Vec::new();
     for l in s.lines() {
@@ -68,7 +113,14 @@ fn lua_err(e: mlua::Error) -> anyhow::Error {
         }
         lines.push(l);
     }
-    anyhow!("{}", lines.join("\n"))
+    // the prelude tags its errors ([E_PARAM] ...); untagged run-time errors are the script's own
+    let joined = lines.join("\n");
+    let (tag, msg) = take_tag(joined.strip_prefix("runtime error: ").unwrap_or(&joined));
+    let msg = match kind {
+        Some(Code::Memory) => format!("{msg} (the scene script may use {} MB; check for runaway loops or huge tables)", script_memory() >> 20),
+        _ => msg,
+    };
+    coded(tag.or(kind).unwrap_or(Code::Script), msg)
 }
 
 #[cfg(test)]

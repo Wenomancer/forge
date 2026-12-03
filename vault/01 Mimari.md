@@ -1,12 +1,14 @@
 # Mimari
 
-Akış: `.luau` → (mlua/Luau, sandbox, 30 sn / 2 GB sınır) → düz tablo → serde → `SceneDesc`
-→ `build` (dünya matrisleri, malzemeler, geometri) → `check` / `gltf` / `render`.
+Akış: `.luau` → (mlua/Luau, sandbox, 30 sn / 1 GB sınır, parametre üst sınırları, düğüm sayacı) → düz tablo → serde → `SceneDesc`
+→ `limits::check_scene` (bellek ayırmadan üçgen tahmini) → `build` (dünya matrisleri, malzemeler, geometri) → `check` / `gltf` / `render`.
 
 | Dosya | Görev |
 |---|---|
 | `src/prelude.luau` | Sahne API'si: kurucular, parametre doğrulama (bilinmeyen anahtarda izinli liste + satır no), mat, mirror/array/radial, shape.* |
 | `src/script.rs` | Luau çalıştırma, hata mesajları |
+| `src/errors.rs` | Hata kodları (`error[E_CODE]`): E_PARAM, E_BUDGET, E_GEOMETRY, E_SCRIPT, E_SYNTAX, E_TIMEOUT, E_MEMORY, E_IO, E_OTHER; prelude `[E_X]` etiketini ayıklama |
+| `src/limits.rs` | Kaynak sınırları (tek kaynak, prelude'a `__LIMITS` olarak geçer) + üçgen tahmini (gerçek sayının altına düşmediği testli) |
 | `src/scene.rs` | Veri tipleri (Node, Geo, SdfDesc, MatDesc) |
 | `src/prims.rs` | Kutu (pahlı), silindir/koni, küre, kapsül, torus, lathe, extrude (pah + ear clipping), tube (Catmull-Rom), plane |
 | `src/sdf.rs` | Heykel: SDF parçaları (smooth union/sub/inter, ayna), surface nets, yüzeye izdüşüm, kaynak (weld), malzeme sınırı bölme |
@@ -19,3 +21,5 @@ Akış: `.luau` → (mlua/Luau, sandbox, 30 sn / 2 GB sınır) → düz tablo �
 | `tools/validate_glb.py` | Bağımsız glb yapı kontrolü (paket gerektirmez) |
 
 Kurallar: metre, Y yukarı, ön yüz +Z, zemin y=0; rot derece, X→Y→Z sırası.
+
+Testler: `cargo test --release` = birim testleri + `tests/invalid_input.rs` (her forge çalıştırması kendi bellek/süre bekçisiyle; gerileme makineyi kilitleyemez).

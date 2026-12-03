@@ -5,7 +5,9 @@ mod cards;
 mod fur;
 mod check;
 mod decimate;
+mod errors;
 mod gltf;
+mod limits;
 mod mesh;
 mod motion;
 mod pixel;
@@ -291,7 +293,8 @@ fn load(scene: &Path) -> Result<Loaded> {
         desc.root.name = Some(stem(scene));
     }
     let t1 = Instant::now();
-    let built = build::build(&desc, &stem(scene))?;
+    limits::check_scene(&desc)?;
+    let built = build::build(&desc, &stem(scene)).map_err(|e| errors::or_code(e, errors::Code::Geometry))?;
     Ok(Loaded { built, ms_script, ms_build: t1.elapsed().as_millis() })
 }
 
@@ -461,6 +464,7 @@ fn batch(scene: &Path, jobs: &Path, cams: &str, size: u32, mode: &str, par: usiz
                     if d.root.name.is_none() {
                         d.root.name = Some(name.clone());
                     }
+                    limits::check_scene(&d)?;
                     build::build(&d, &name)
                 });
                 (r, t.elapsed().as_millis())
@@ -497,7 +501,7 @@ fn batch(scene: &Path, jobs: &Path, cams: &str, size: u32, mode: &str, par: usiz
             });
             let line = match res {
                 Ok(size_m) => json!({"id": j.id, "ok": true, "ms_build": ms_build, "ms_render": t.elapsed().as_millis(), "size_m": size_m}),
-                Err(e) => json!({"id": j.id, "ok": false, "error": format!("{e:#}")}),
+                Err(e) => json!({"id": j.id, "ok": false, "code": errors::code_of(&e).unwrap_or(errors::Code::Other).as_str(), "error": format!("{e:#}")}),
             };
             writeln!(stdout.lock(), "{line}")?;
         }
@@ -508,7 +512,9 @@ fn batch(scene: &Path, jobs: &Path, cams: &str, size: u32, mode: &str, par: usiz
 
 fn main() {
     if let Err(e) = run() {
-        eprintln!("error: {e:#}");
+        // `error[E_CODE]: message`: the code says what kind of failure it is (see `forge api`, "Errors and limits")
+        let code = errors::code_of(&e).unwrap_or(errors::Code::Other);
+        eprintln!("error[{}]: {e:#}", code.as_str());
         std::process::exit(1);
     }
 }

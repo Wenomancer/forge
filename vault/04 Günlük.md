@@ -264,4 +264,12 @@
   - `sphere{ seg = 100000 }` testi sınırsız bellek istedi ve 16 GB'lık Mac'i kilitledi (yeniden başlatma). Bekçi `tools/guard.sh` yazıldı; aynı test bekçiyle 0,65 sn'de 1 GB'ta durdu.
   - Baseline ev (`bench/baseline-2026-12-04/house.luau`): elle 120 satır, 1.196 üçgen, 0 uyarı. Ama 100 draw call ve ters balkon desteği (kontrol görmedi).
   - Öneri: önce kaynak bütçesi + hata kodları + geçersiz girdi testleri; sahibin onayı bekleniyor.
+- **2026-12-04 — rehber adım 1: kaynak bütçesi, hata kodları, geçersiz girdi testleri (sahibin onayıyla):**
+  - Her hata artık `error[E_CODE]: dosya:satır: ...` (batch JSON'da `"code"`). Kodlar `forge api` → "Errors and limits".
+  - Sınırlar `src/limits.rs`'de, tek kaynak (prelude'a `__LIMITS` olarak geçer): seg ≤ 512, rseg ≤ 256, bseg ≤ 16, div ≤ 512, tube smooth ≤ 32, fur ≤ 200.000, array/radial ≤ 10.000, fps ≤ 240, klip ≤ 10.000 kare, ≤ 100.000 düğüm (yaratılırken sayılır), sahne ≈ ≤ 2 milyon üçgen (parametrelerden, bellek ayırmadan tahmin; hata en ağır düğümleri adlandırıyor), betik belleği 2 GB → 1 GB.
+  - Yeni reddedilenler: sonsuz sayılar, negatif boyut, kendini kesen ya da alansız extrude dış hattı (E_GEOMETRY, kesişen kenarları söylüyor).
+  - Düzeltme: zemine oturan parça artık "havada" sayılmıyor.
+  - Ölçüm: `sphere{ seg = 100000 }` 10 ms, 13 MB tepe bellek, E_BUDGET (önce 5 GB'ı aşıp Mac'i kilitlemişti).
+  - Testler: 32 birim + 8 entegrasyon = 40/40. Entegrasyon testi her forge sürecini kendi bekçisiyle izliyor.
+  - Regresyon: 5 örnek + baseline ev, glb ve kontrol raporu byte düzeyinde aynı. Derleme 0 uyarı.
 
