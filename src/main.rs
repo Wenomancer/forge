@@ -6,6 +6,7 @@ mod decimate;
 mod gltf;
 mod mesh;
 mod motion;
+mod pixel;
 mod prims;
 mod render;
 mod scene;
@@ -119,6 +120,16 @@ enum Cmd {
         shadow: f32,
         #[arg(long, default_value = "lit")]
         mode: String,
+        /// Pixel art: hard-edged pixels (no anti-aliasing), one shared palette, a one-pixel outline.
+        /// Use a small --size (24..96)
+        #[arg(long)]
+        pixel: bool,
+        /// Pixel art: number of colours in the shared palette (2..64)
+        #[arg(long, default_value_t = 16)]
+        colors: usize,
+        /// Pixel art outline: shade (darker shade of the colour it borders), dark, none
+        #[arg(long, default_value = "shade")]
+        outline: String,
         #[arg(short, long)]
         out: Option<PathBuf>,
     },
@@ -536,7 +547,7 @@ fn run() -> Result<()> {
                 }))?
             );
         }
-        Cmd::Sprites { scene, clip, frames, dirs, size, pitch, start, shadow, mode, out } => {
+        Cmd::Sprites { scene, clip, frames, dirs, size, pitch, start, shadow, mode, pixel, colors, outline, out } => {
             let l = load(&scene)?;
             let b = &l.built;
             let t = Instant::now();
@@ -545,6 +556,13 @@ fn run() -> Result<()> {
             }
             if !(16..=1024).contains(&size) {
                 bail!("--size must be 16..1024 pixels (got {size})");
+            }
+            let outline_mode = pixel::Outline::parse(&outline).ok_or_else(|| anyhow!("--outline must be shade, dark or none (got {outline})"))?;
+            if pixel && !(2..=64).contains(&colors) {
+                bail!("--colors must be 2..64 (got {colors})");
+            }
+            if pixel && size > 256 {
+                bail!("--pixel wants a small --size (16..256 pixels per frame, got {size})");
             }
             let ci = match &clip {
                 Some(_) => Some(b.clip_index(clip.as_deref())?),
@@ -607,16 +625,43 @@ fn run() -> Result<()> {
             let (cols, rows) = (times.len() as u32, angles.len() as u32);
             let mut atlas = image::RgbaImage::new(cols * size, rows * size);
             let mut tiles = Vec::new();
+            let mut pix_frames: Vec<(usize, usize, pixel::PixFrame)> = Vec::new(); // (row, frame, pixels), row-major
             for (ri, &a) in angles.iter().enumerate() {
                 let turn = glam::Mat4::from_rotation_y(a.to_radians());
                 for (fi, pose) in poses.iter().enumerate() {
                     let worlds: Vec<glam::Mat4> = pose.iter().map(|m| turn * *m).collect();
                     let sc = rd.upload_with(b, &worlds, Some((wlo, whi)));
+                    if pixel {
+                        // 4x render without shadow (coverage, colour) and with it (shadow pixels)
+                        let k = 4;
+                        let model = rd.render(&sc, &cam, size * k, size * k, &render::Opts { transparent: Some(0.0), ..opts })?;
+                        let shadowed = if shadow > 0.0 { Some(rd.render(&sc, &cam, size * k, size * k, &opts)?) } else { None };
+                        let mut f = pixel::reduce(&model, shadowed.as_ref(), k);
+                        pixel::outline(&mut f, outline_mode);
+                        pix_frames.push((ri, fi, f));
+                        continue;
+                    }
                     let big = rd.render(&sc, &cam, size * 2, size * 2, &opts)?;
                     let img = sheet::downsample2_premul(&big);
                     image::imageops::replace(&mut atlas, &img, (fi as u32 * size) as i64, (ri as u32 * size) as i64);
                     if fi < 8 {
                         tiles.push((sheet::over_checker(&img), format!("{} T={:.2}", facing(a), times[fi])));
+                    }
+                }
+            }
+            let mut pal_hex: Vec<String> = Vec::new();
+            if pixel {
+                let frames_only: Vec<pixel::PixFrame> = pix_frames.into_iter().map(|(_, _, f)| f).collect();
+                let pal = pixel::palette(&frames_only, colors);
+                pal_hex = pal.iter().map(|c| { let b = c.map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8); format!("#{:02x}{:02x}{:02x}", b[0], b[1], b[2]) }).collect();
+                // preview: nearest-neighbour upscale to about 128 px per frame
+                let up = (128 / size).max(1);
+                for (n, f) in frames_only.iter().enumerate() {
+                    let (ri, fi) = (n / times.len(), n % times.len());
+                    let img = pixel::to_rgba(f, &pal, shadow);
+                    image::imageops::replace(&mut atlas, &img, (fi as u32 * size) as i64, (ri as u32 * size) as i64);
+                    if fi < 8 {
+                        tiles.push((sheet::over_checker(&pixel::upscale(&img, up)), format!("{} T={:.2}", facing(angles[ri]), times[fi])));
                     }
                 }
             }
@@ -658,6 +703,10 @@ fn run() -> Result<()> {
                 "rows_info": angles.iter().enumerate().map(|(r, &a)| json!({"row": r, "facing": facing(a), "angle": a.rem_euclid(360.0)})).collect::<Vec<_>>(),
                 "note": "row = facing on screen (S = towards the viewer, E = screen right); column = frame; pivot_px = where the model's origin (feet) lands in every frame",
             });
+            if pixel {
+                atlas_json["pixel_art"] = json!({"colors": pal_hex.len(), "palette": pal_hex, "outline": outline, "shadow_alpha": shadow,
+                    "note": "hard pixels: alpha is 0, 255 or the shadow alpha; scale by whole numbers with nearest-neighbour filtering"});
+            }
             if let Some(ci) = ci {
                 let sp = b.clips[ci].speed.length();
                 if sp > 0.0 {

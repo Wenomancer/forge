@@ -159,6 +159,7 @@ forge render <scene> --clip open --time 0.8   # one pose of a clip
 forge turntable <scene> [--frames 72] [--size 640] [--fps 30] [--gif]
 forge anim <scene> [--clip walk] [--frames 8] [--size 240] [--views side,iso | --yaw 60 --pitch 15] [--video | --gif]
 forge sprites <scene> [--clip walk] [--frames 8] [--dirs 8] [--size 128] [--pitch 30] [--start 0] [--shadow 0.35]
+forge sprites <scene> --pixel [--size 48] [--colors 16] [--outline shade|dark|none]   # pixel art
 forge new <file.luau>        # template
 forge api                    # this text
 ```
@@ -167,6 +168,11 @@ right; 2 dirs = E, W), one column per clip frame, an orthographic camera at `--p
 top-down) and the model turned about its origin, so the light is the same in every row and the origin (feet) stays at
 `pivot_px` in every frame. Next to it: `.sprites.json` (frame size, pivot, fps, facing per row) and a
 `.sprites.preview.png` on a checkerboard to look at.
+`--pixel` makes pixel art: each pixel is a 4×4 block of the render that is either the model (if it covers half the
+block: its mean colour), a flat shadow pixel or empty (no anti-aliasing, alpha only 0, 255 or the shadow), a one-pixel
+outline (`shade` = a darker shade of the colour it borders) and one palette of `--colors` shared by every frame and
+direction (k-means in Oklab, listed in the atlas JSON), so colours do not flicker. Use `--size 24..96`; scale it in the
+game by whole numbers with nearest-neighbour filtering. The preview is enlarged without smoothing.
 `forge anim` draws one row per view (default side + 3/4); flat views get a red ground line, and contact markers are
 dots (green = planted, orange = lifted). Read the side row first: paws must sit on the line while green.
 `python3 -I tools/glb_pose.py out/x.glb --clip walk` replays the exported file on its own (skin + animation) and
