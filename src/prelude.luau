@@ -769,6 +769,181 @@ function shape.ngon(n, r)
 	return out
 end
 
+
+-- ------------------------------------------------------------ animation clips
+
+local CLIPS = {}
+
+local EASE = {
+	linear = function(x)
+		return x
+	end,
+	["in"] = function(x)
+		return x * x * x
+	end,
+	out = function(x)
+		local y = 1 - x
+		return 1 - y * y * y
+	end,
+	inout = function(x)
+		if x < 0.5 then
+			return 4 * x * x * x
+		end
+		local y = -2 * x + 2
+		return 1 - y * y * y / 2
+	end,
+	back = function(x) -- overshoots a little, then settles
+		local c1 = 1.70158
+		local c3 = c1 + 1
+		local y = x - 1
+		return 1 + c3 * y * y * y + c1 * y * y
+	end,
+	bounce = function(x)
+		local n1, d1 = 7.5625, 2.75
+		if x < 1 / d1 then
+			return n1 * x * x
+		elseif x < 2 / d1 then
+			x = x - 1.5 / d1
+			return n1 * x * x + 0.75
+		elseif x < 2.5 / d1 then
+			x = x - 2.25 / d1
+			return n1 * x * x + 0.9375
+		end
+		x = x - 2.625 / d1
+		return n1 * x * x + 0.984375
+	end,
+	step = function(x)
+		return (x >= 1) and 1 or 0
+	end,
+}
+local EASE_NAMES = "linear, in, out, inout, back, bounce, step"
+
+local function ease_fn(name, where)
+	if name == nil then
+		return EASE.inout
+	end
+	local f = EASE[name]
+	if not f then
+		fail(where .. ": unknown ease '" .. tostring(name) .. "' (" .. EASE_NAMES .. ")")
+	end
+	return f
+end
+
+-- keys: { {t, value [, ease]}, ... } sorted by time; returns a sampler t -> {x, y, z}
+local function key_sampler(keys, name, track_ease, length)
+	if type(keys) ~= "table" or #keys == 0 then
+		fail(name .. " must be a list of keys { {time, {x, y, z}}, ... } or a function(t)")
+	end
+	local ks = {}
+	for i, k in ipairs(keys) do
+		if type(k) ~= "table" or not isnum(k[1]) then
+			fail(name .. " key #" .. i .. " must be {time, {x, y, z}}")
+		end
+		if k[1] < 0 or k[1] > length + 1e-6 then
+			fail(name .. " key #" .. i .. " time " .. k[1] .. " is outside the clip (0.." .. length .. ")")
+		end
+		if i > 1 and k[1] <= ks[i - 1].t then
+			fail(name .. " key #" .. i .. ": times must increase")
+		end
+		ks[i] = { t = k[1], v = v3(k[2], nil, name .. " key #" .. i), ease = (k[3] ~= nil) and ease_fn(k[3], name .. " key #" .. i) or track_ease }
+	end
+	return function(t)
+		if t <= ks[1].t then
+			return ks[1].v
+		end
+		for i = 2, #ks do
+			local b = ks[i]
+			if t <= b.t then
+				local a = ks[i - 1]
+				local x = b.ease((t - a.t) / (b.t - a.t))
+				return { a.v[1] + (b.v[1] - a.v[1]) * x, a.v[2] + (b.v[2] - a.v[2]) * x, a.v[3] + (b.v[3] - a.v[3]) * x }
+			end
+		end
+		return ks[#ks].v
+	end
+end
+
+local TRACK_KEYS = { node = true, rot = true, pos = true, scale = true, ease = true }
+
+-- clip{ name = "open", length = 1.2, loop = false, fps = 30, { node = "lid", rot = keys | function(t), pos =, scale =, ease = "inout" }, ... }
+function clip(p)
+	if type(p) ~= "table" then
+		error("clip: expected a table, e.g. clip{ name = 'open', length = 1, { node = 'lid', rot = {...} } }", 2)
+	end
+	local ok, res = pcall(function()
+		for k in pairs(p) do
+			if type(k) == "string" and k ~= "name" and k ~= "length" and k ~= "loop" and k ~= "fps" then
+				fail("unknown parameter '" .. k .. "' (allowed: name, length, loop, fps; tracks go in the list part)")
+			end
+		end
+		if type(p.name) ~= "string" then
+			fail("'name' is required (a string)")
+		end
+		for _, c in ipairs(CLIPS) do
+			if c.name == p.name then
+				fail("a clip named '" .. p.name .. "' already exists")
+			end
+		end
+		local length = num(p.length, nil, "length", 0.001)
+		local fps = num(p.fps, 30, "fps", 1)
+		local n = math.max(1, math.ceil(length * fps - 1e-6))
+		local times = {}
+		for i = 0, n do
+			times[i + 1] = math.min(i / fps, length)
+		end
+		if #p == 0 then
+			fail("needs at least one track, e.g. { node = 'lid', rot = { {0, {0,0,0}}, {1, {-90,0,0}} } }")
+		end
+		local channels = {}
+		for ti, tr in ipairs(p) do
+			local where = "track #" .. ti
+			if type(tr) ~= "table" then
+				fail(where .. " must be a table")
+			end
+			for k in pairs(tr) do
+				if type(k) ~= "string" or not TRACK_KEYS[k] then
+					fail(where .. ": unknown key '" .. tostring(k) .. "' (allowed: node, rot, pos, scale, ease)")
+				end
+			end
+			if type(tr.node) ~= "string" then
+				fail(where .. ": 'node' must be the name of a node")
+			end
+			local tease = ease_fn(tr.ease, where)
+			local any = false
+			for _, path in ipairs({ "pos", "rot", "scale" }) do
+				local src = tr[path]
+				if src ~= nil then
+					any = true
+					local f
+					if type(src) == "function" then
+						f = function(t)
+							local r = src(t)
+							return v3(r, nil, where .. " " .. path .. "(" .. string.format("%.3f", t) .. ")")
+						end
+					else
+						f = key_sampler(src, where .. " " .. path, tease, length)
+					end
+					local values = {}
+					for i, t in ipairs(times) do
+						values[i] = f(t)
+					end
+					table.insert(channels, { node = tr.node, path = path, values = values })
+				end
+			end
+			if not any then
+				fail(where .. ": give at least one of rot, pos, scale")
+			end
+		end
+		local c = { name = p.name, length = length, ["loop"] = bool(p.loop, false, "loop"), times = times, channels = channels }
+		table.insert(CLIPS, c)
+		return c
+	end)
+	if not ok then
+		error("clip: " .. tostring(res), 2)
+	end
+	return nil
+end
+
 -- ------------------------------------------------------------ finalize (called by forge)
 
 function __finalize(ret)
@@ -791,5 +966,5 @@ function __finalize(ret)
 	else
 		error("the scene script returned a " .. type(ret) .. "; return a node", 0)
 	end
-	return { root = root, materials = MATS }
+	return { root = root, materials = MATS, clips = CLIPS }
 end

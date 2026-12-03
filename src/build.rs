@@ -2,7 +2,7 @@
 
 use crate::mesh::Mesh;
 use crate::prims;
-use crate::scene::{Geo, MatDesc, Node, SceneDesc};
+use crate::scene::{ClipDesc, Geo, MatDesc, Node, SceneDesc};
 use crate::sdf;
 use anyhow::{Context, Result, bail};
 use glam::{Mat4, Quat, Vec2, Vec3};
@@ -34,12 +34,42 @@ pub struct Part {
 }
 
 pub struct ExNode {
+    /// Pre-order index (same order as the glTF node list).
+    pub id: usize,
     pub name: String,
+    pub path: String,
+    /// Rotation from `align` (applied before animated euler rotations).
+    pub align: Quat,
     pub t: Vec3,
     pub r: Quat,
     pub s: Vec3,
     pub part: Option<usize>,
     pub children: Vec<ExNode>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ChanPath {
+    Pos,
+    Rot,
+    Scale,
+}
+
+pub struct Channel {
+    /// ExNode id
+    pub node: usize,
+    pub node_name: String,
+    pub path: ChanPath,
+    /// pos/scale values, or euler-derived rotations (hemisphere-continuous quaternions)
+    pub vecs: Vec<Vec3>,
+    pub quats: Vec<Quat>,
+}
+
+pub struct Clip {
+    pub name: String,
+    pub length: f32,
+    pub looping: bool,
+    pub times: Vec<f32>,
+    pub channels: Vec<Channel>,
 }
 
 pub struct Built {
@@ -48,6 +78,7 @@ pub struct Built {
     pub root: ExNode,
     pub mats: Vec<Material>,
     pub notes: Vec<String>,
+    pub clips: Vec<Clip>,
 }
 
 pub fn srgb_to_linear(c: f32) -> f32 {
@@ -58,15 +89,19 @@ fn lin3(c: [f32; 3]) -> Vec3 {
     Vec3::new(srgb_to_linear(c[0]), srgb_to_linear(c[1]), srgb_to_linear(c[2]))
 }
 
-pub fn node_trs(n: &Node) -> (Vec3, Quat, Vec3) {
-    let t = Vec3::from_array(n.t.pos);
-    let mut r = sdf::euler_deg(n.t.rot);
+fn align_quat(n: &Node) -> Quat {
     if let Some(a) = n.t.align {
         let a = Vec3::from_array(a);
         if a.length_squared() > 1e-12 {
-            r *= Quat::from_rotation_arc(Vec3::Y, a.normalize());
+            return Quat::from_rotation_arc(Vec3::Y, a.normalize());
         }
     }
+    Quat::IDENTITY
+}
+
+pub fn node_trs(n: &Node) -> (Vec3, Quat, Vec3) {
+    let t = Vec3::from_array(n.t.pos);
+    let r = sdf::euler_deg(n.t.rot) * align_quat(n);
     (t, r, Vec3::from_array(n.t.scale))
 }
 
@@ -76,6 +111,7 @@ struct Ctx {
     default_mat: Option<usize>,
     names: HashMap<String, usize>,
     notes: Vec<String>,
+    next_id: usize,
 }
 
 fn count(x: f32, lo: usize, what: &str) -> Result<usize> {
@@ -174,6 +210,8 @@ impl Ctx {
     }
 
     fn walk(&mut self, node: &Node, parent_world: Mat4, parent_mat: Option<usize>, parent_path: &str) -> Result<ExNode> {
+        let id = self.next_id;
+        self.next_id += 1;
         let (t, r, s) = node_trs(node);
         let world = parent_world * Mat4::from_scale_rotation_translation(s, r, t);
         let kind = node.geo.kind();
@@ -225,7 +263,7 @@ impl Ctx {
         for c in &node.children {
             children.push(self.walk(c, world, mat, &path)?);
         }
-        Ok(ExNode { name, t, r, s, part, children })
+        Ok(ExNode { id, name, path, align: align_quat(node), t, r, s, part, children })
     }
 }
 
@@ -246,19 +284,147 @@ pub fn build(desc: &SceneDesc, name: &str) -> Result<Built> {
             }
         })
         .collect();
-    let mut ctx = Ctx { parts: Vec::new(), mats, default_mat: None, names: HashMap::new(), notes: Vec::new() };
+    let mut ctx = Ctx { parts: Vec::new(), mats, default_mat: None, names: HashMap::new(), notes: Vec::new(), next_id: 0 };
     let root = ctx.walk(&desc.root, Mat4::IDENTITY, None, "")?;
-    Ok(Built { name: name.to_string(), parts: ctx.parts, root, mats: ctx.mats, notes: ctx.notes })
+    let clips = resolve_clips(&desc.clips, &root)?;
+    Ok(Built { name: name.to_string(), parts: ctx.parts, root, mats: ctx.mats, notes: ctx.notes, clips })
+}
+
+fn flat_nodes<'a>(n: &'a ExNode, out: &mut Vec<&'a ExNode>) {
+    out.push(n);
+    for c in &n.children {
+        flat_nodes(c, out);
+    }
+}
+
+fn resolve_clips(descs: &[ClipDesc], root: &ExNode) -> Result<Vec<Clip>> {
+    let mut nodes = Vec::new();
+    flat_nodes(root, &mut nodes);
+    let mut clips = Vec::new();
+    for c in descs {
+        let mut channels = Vec::new();
+        for ch in &c.channels {
+            let hit: Vec<&&ExNode> = nodes.iter().filter(|n| n.name == ch.node || n.path == ch.node).collect();
+            let n = match hit.as_slice() {
+                [one] => **one,
+                _ => {
+                    let near: Vec<&str> = nodes
+                        .iter()
+                        .filter(|n| n.name.starts_with(&ch.node) || n.path.ends_with(&ch.node))
+                        .map(|n| n.path.as_str())
+                        .take(12)
+                        .collect();
+                    if near.is_empty() {
+                        let all: Vec<&str> = nodes.iter().map(|n| n.name.as_str()).take(40).collect();
+                        bail!("clip '{}': no node named '{}' (nodes: {})", c.name, ch.node, all.join(", "));
+                    }
+                    bail!("clip '{}': no node named exactly '{}'; did you mean: {}", c.name, ch.node, near.join(", "));
+                }
+            };
+            if ch.values.len() != c.times.len() {
+                bail!("clip '{}': channel value count does not match its times", c.name);
+            }
+            let path = match ch.path.as_str() {
+                "pos" => ChanPath::Pos,
+                "rot" => ChanPath::Rot,
+                "scale" => ChanPath::Scale,
+                o => bail!("clip '{}': unknown channel '{o}'", c.name),
+            };
+            if channels.iter().any(|x: &Channel| x.node == n.id && x.path == path) {
+                bail!("clip '{}': node '{}' has two '{}' tracks", c.name, n.name, ch.path);
+            }
+            let (mut vecs, mut quats) = (Vec::new(), Vec::new());
+            if path == ChanPath::Rot {
+                let mut prev = Quat::IDENTITY;
+                for (i, v) in ch.values.iter().enumerate() {
+                    let mut q = (sdf::euler_deg(*v) * n.align).normalize();
+                    if i > 0 && prev.dot(q) < 0.0 {
+                        q = -q;
+                    }
+                    quats.push(q);
+                    prev = q;
+                }
+            } else {
+                vecs = ch.values.iter().map(|v| Vec3::from_array(*v)).collect();
+            }
+            channels.push(Channel { node: n.id, node_name: n.name.clone(), path, vecs, quats });
+        }
+        clips.push(Clip { name: c.name.clone(), length: c.length, looping: c.looping, times: c.times.clone(), channels });
+    }
+    Ok(clips)
+}
+
+impl Clip {
+    /// Sample index and blend factor for time `t` (wrapped when looping, clamped otherwise).
+    fn locate(&self, t: f32) -> (usize, usize, f32) {
+        let t = if self.looping && self.length > 0.0 { t.rem_euclid(self.length) } else { t.clamp(0.0, self.length) };
+        let n = self.times.len();
+        let j = self.times.partition_point(|&x| x <= t).clamp(1, n.max(1)) ;
+        if n < 2 || j >= n {
+            return (n - 1, n - 1, 0.0);
+        }
+        let (a, b) = (self.times[j - 1], self.times[j]);
+        let f = if b > a { ((t - a) / (b - a)).clamp(0.0, 1.0) } else { 0.0 };
+        (j - 1, j, f)
+    }
 }
 
 impl Built {
+    /// Rest-pose world matrix of every part.
+    pub fn rest(&self) -> Vec<Mat4> {
+        self.parts.iter().map(|p| p.world).collect()
+    }
+
+    pub fn clip_index(&self, name: Option<&str>) -> Result<usize> {
+        if self.clips.is_empty() {
+            bail!("this scene has no animation clips (add clip{{ ... }} before 'return')");
+        }
+        match name {
+            None => Ok(0),
+            Some(n) => self.clips.iter().position(|c| c.name == n).ok_or_else(|| {
+                let names: Vec<&str> = self.clips.iter().map(|c| c.name.as_str()).collect();
+                anyhow::anyhow!("no clip named '{n}' (clips: {})", names.join(", "))
+            }),
+        }
+    }
+
+    /// Part world matrices with clip `clip` applied at time `t` (seconds).
+    pub fn pose(&self, clip: usize, t: f32) -> Vec<Mat4> {
+        let c = &self.clips[clip];
+        let (i, j, f) = c.locate(t);
+        let mut out = self.rest();
+        fn go(n: &ExNode, parent: Mat4, c: &Clip, i: usize, j: usize, f: f32, out: &mut Vec<Mat4>) {
+            let (mut t, mut r, mut s) = (n.t, n.r, n.s);
+            for ch in c.channels.iter().filter(|ch| ch.node == n.id) {
+                match ch.path {
+                    ChanPath::Pos => t = ch.vecs[i].lerp(ch.vecs[j], f),
+                    ChanPath::Scale => s = ch.vecs[i].lerp(ch.vecs[j], f),
+                    ChanPath::Rot => r = ch.quats[i].slerp(ch.quats[j], f),
+                }
+            }
+            let w = parent * Mat4::from_scale_rotation_translation(s, r, t);
+            if let Some(p) = n.part {
+                out[p] = w;
+            }
+            for k in &n.children {
+                go(k, w, c, i, j, f, out);
+            }
+        }
+        go(&self.root, Mat4::IDENTITY, c, i, j, f, &mut out);
+        out
+    }
+
     /// World-space copy of every sub-mesh: (mesh, material index, part index).
     pub fn world_meshes(&self) -> Vec<(Mesh, usize, usize)> {
+        self.world_meshes_with(&self.rest())
+    }
+
+    pub fn world_meshes_with(&self, worlds: &[Mat4]) -> Vec<(Mesh, usize, usize)> {
         let mut out = Vec::new();
         for (pi, p) in self.parts.iter().enumerate() {
             for s in &p.subs {
                 let mut m = s.mesh.clone();
-                m.transform(&p.world);
+                m.transform(&worlds[pi]);
                 out.push((m, s.mat, pi));
             }
         }
@@ -266,13 +432,17 @@ impl Built {
     }
 
     pub fn bounds(&self) -> Option<(Vec3, Vec3)> {
+        self.bounds_with(&self.rest())
+    }
+
+    pub fn bounds_with(&self, worlds: &[Mat4]) -> Option<(Vec3, Vec3)> {
         let mut lo = Vec3::splat(f32::MAX);
         let mut hi = Vec3::splat(f32::MIN);
         let mut any = false;
-        for p in &self.parts {
+        for (pi, p) in self.parts.iter().enumerate() {
             for s in &p.subs {
                 for &i in &s.mesh.idx {
-                    let w = p.world.transform_point3(s.mesh.pos[i as usize]);
+                    let w = worlds[pi].transform_point3(s.mesh.pos[i as usize]);
                     lo = lo.min(w);
                     hi = hi.max(w);
                     any = true;
@@ -285,5 +455,48 @@ impl Built {
     #[allow(dead_code)]
     pub fn tri_count(&self) -> usize {
         self.parts.iter().flat_map(|p| p.subs.iter()).map(|s| s.mesh.tri_count()).sum()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn scene(src: &str) -> Result<Built> {
+        let desc = crate::script::run_source(src, "test")?;
+        build(&desc, "test")
+    }
+
+    const LID: &str = r#"
+clip{ name = "open", length = 1, { node = "lid", rot = { {0, {0,0,0}}, {1, {-90,0,0}} }, ease = "linear" } }
+clip{ name = "spin", length = 2, loop = true, { node = "lid", rot = function(t) return {0, t * 180, 0} end } }
+return group{ group{ name = "lid", at = {0, 1, 0}, box{ name = "slab", size = {1, 0.1, 1}, at = {0, 0, 0.5} } } }
+"#;
+
+    #[test]
+    fn clip_pose_rotates_child_around_pivot() {
+        let b = scene(LID).unwrap();
+        let slab = b.parts.iter().position(|p| p.name == "slab").unwrap();
+        let at = |c: usize, t: f32| b.pose(c, t)[slab].transform_point3(Vec3::ZERO);
+        assert!((at(0, 0.0) - Vec3::new(0.0, 1.0, 0.5)).length() < 1e-4);
+        // -90 about X lifts the +Z side straight up
+        assert!((at(0, 1.0) - Vec3::new(0.0, 1.5, 0.0)).length() < 1e-4, "{}", at(0, 1.0));
+        let h = 0.5 * std::f32::consts::FRAC_1_SQRT_2;
+        assert!((at(0, 0.5) - Vec3::new(0.0, 1.0 + h, h)).length() < 2e-3, "{}", at(0, 0.5));
+        // clamped after the end, wrapped when looping
+        assert!((at(0, 3.0) - at(0, 1.0)).length() < 1e-5);
+        assert!((at(1, 2.5) - at(1, 0.5)).length() < 1e-3);
+        // 90 degrees about Y at t = 0.5: +Z goes to +X
+        assert!((at(1, 0.5) - Vec3::new(0.5, 1.0, 0.0)).length() < 2e-3, "{}", at(1, 0.5));
+    }
+
+    #[test]
+    fn clip_errors_are_helpful() {
+        let e = scene(&LID.replace("node = \"lid\", rot = { {0", "node = \"lidd\", rot = { {0")).err().unwrap().to_string();
+        assert!(e.contains("no node named 'lidd'"), "{e}");
+        let e = scene(&LID.replace("{1, {-90,0,0}}", "{2, {-90,0,0}}")).err().unwrap().to_string();
+        assert!(e.contains("outside the clip"), "{e}");
+        let e = scene(&LID.replace("ease = \"linear\"", "ease = \"wobbly\"")).err().unwrap().to_string();
+        assert!(e.contains("unknown ease") && e.contains(":2:"), "{e}");
     }
 }

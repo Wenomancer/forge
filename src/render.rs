@@ -237,8 +237,14 @@ impl Renderer {
     }
 
     pub fn upload(&self, b: &Built) -> SceneGpu {
+        self.upload_with(b, &b.rest(), None)
+    }
+
+    /// Upload a posed scene; `frame` overrides the bounds used for camera, ground and grid
+    /// (pass the union over all frames so an animation keeps a steady camera).
+    pub fn upload_with(&self, b: &Built, worlds: &[glam::Mat4], frame: Option<(Vec3, Vec3)>) -> SceneGpu {
         let mut v: Vec<Vtx> = Vec::new();
-        let world = b.world_meshes();
+        let world = b.world_meshes_with(worlds);
         let bary = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
         for (m, mat, _) in &world {
             let mt = &b.mats[*mat];
@@ -258,7 +264,7 @@ impl Renderer {
                 }
             }
         }
-        let (bmin, bmax) = b.bounds().unwrap_or((Vec3::splat(-0.5), Vec3::splat(0.5)));
+        let (bmin, bmax) = frame.or_else(|| b.bounds_with(worlds)).unwrap_or((Vec3::splat(-0.5), Vec3::splat(0.5)));
         let size = (bmax - bmin).max_element().max(1e-3);
         let ground_y = if bmin.y < -0.01 * size { bmin.y } else { 0.0 };
         let n_obj = v.len() as u32;

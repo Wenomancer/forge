@@ -81,6 +81,12 @@ enum Cmd {
         ss: u32,
         #[arg(long, default_value_t = 1.0)]
         exposure: f32,
+        /// Pose the scene with this animation clip ...
+        #[arg(long)]
+        clip: Option<String>,
+        /// ... at this time in seconds
+        #[arg(long, default_value_t = 0.0)]
+        time: f32,
         #[arg(short, long)]
         out: Option<PathBuf>,
     },
@@ -99,6 +105,39 @@ enum Cmd {
         mode: String,
         #[arg(long)]
         gif: bool,
+        #[arg(short, long)]
+        out: Option<PathBuf>,
+    },
+    /// Animation film strip (frames of a clip side by side), optional video; checks every frame
+    Anim {
+        scene: PathBuf,
+        /// Clip name (default: the first clip)
+        #[arg(long)]
+        clip: Option<String>,
+        /// Frames in the strip
+        #[arg(long, default_value_t = 8)]
+        frames: u32,
+        /// Size of each frame in pixels
+        #[arg(long, default_value_t = 320)]
+        size: u32,
+        #[arg(long, default_value = "iso")]
+        view: String,
+        /// Orbit angle around Y in degrees; overrides --view
+        #[arg(long)]
+        yaw: Option<f32>,
+        #[arg(long, default_value_t = 20.0)]
+        pitch: f32,
+        #[arg(long, default_value = "lit")]
+        mode: String,
+        /// Also write an mp4 of the clip (every sampled frame, real time)
+        #[arg(long)]
+        video: bool,
+        /// Write the video as a gif instead
+        #[arg(long)]
+        gif: bool,
+        /// Video size in pixels
+        #[arg(long, default_value_t = 640)]
+        vsize: u32,
         #[arg(short, long)]
         out: Option<PathBuf>,
     },
@@ -153,6 +192,31 @@ fn parse_size(s: &str) -> Result<(u32, u32)> {
     Ok((a.trim().parse()?, b.trim().parse()?))
 }
 
+fn clip_summary(b: &build::Built) -> serde_json::Value {
+    json!(b.clips.iter().map(|c| json!({
+        "name": c.name, "length": ((c.length as f64) * 1000.0).round() / 1000.0, "loop": c.looping, "frames": c.times.len(),
+        "tracks": c.channels.iter().map(|ch| format!("{}.{}", ch.node_name, match ch.path {
+            build::ChanPath::Pos => "pos", build::ChanPath::Rot => "rot", build::ChanPath::Scale => "scale" })).collect::<Vec<_>>()
+    })).collect::<Vec<_>>())
+}
+
+/// Encode numbered PNG frames in `dir` (f%04d.png) to mp4 or gif.
+fn encode_video(dir: &Path, fps: u32, gif: bool, video: &Path) -> Result<()> {
+    let pattern = dir.join("f%04d.png");
+    let mut cmd = std::process::Command::new("ffmpeg");
+    cmd.args(["-y", "-loglevel", "error", "-framerate", &fps.to_string(), "-i"]).arg(&pattern);
+    if gif {
+        cmd.args(["-vf", "split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=4"]);
+    } else {
+        cmd.args(["-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "20"]);
+    }
+    let status = cmd.arg(video).status().context("ffmpeg not found (brew install ffmpeg)")?;
+    if !status.success() {
+        bail!("ffmpeg failed");
+    }
+    Ok(())
+}
+
 fn summary_lines(r: &check::Report, extra: &str) -> Vec<String> {
     let mut v = vec![format!(
         "{}  W {:.3}  H {:.3}  D {:.3} M  TRIS {}  PARTS {}{}",
@@ -204,7 +268,7 @@ fn run() -> Result<()> {
             println!(
                 "{}",
                 serde_json::to_string_pretty(&json!({
-                    "glb": glb, "ms": {"script": l.ms_script, "build": l.ms_build}, "check": r
+                    "glb": glb, "ms": {"script": l.ms_script, "build": l.ms_build}, "clips": clip_summary(&l.built), "check": r
                 }))?
             );
         }
@@ -243,17 +307,23 @@ fn run() -> Result<()> {
                     "gpu": rd.adapter_name,
                     "ms": {"script": l.ms_script, "build": l.ms_build, "render": t.elapsed().as_millis()},
                     "size_m": r.size_m, "tris": r.tris, "parts": r.parts, "ground": r.ground,
-                    "warnings": r.warnings, "notes": r.notes,
+                    "warnings": r.warnings, "notes": r.notes, "clips": clip_summary(&l.built),
                 }))?
             );
         }
-        Cmd::Render { scene, size, view, yaw, pitch, zoom, mode, wire, nogrid, ss, exposure, out } => {
+        Cmd::Render { scene, size, view, yaw, pitch, zoom, mode, wire, nogrid, ss, exposure, clip, time, out } => {
             let l = load(&scene)?;
             let (w, h) = parse_size(&size)?;
             let ss = ss.clamp(1, 4);
             let t = Instant::now();
             let rd = render::Renderer::new()?;
-            let sc = rd.upload(&l.built);
+            let sc = match clip.as_deref() {
+                Some(c) => {
+                    let ci = l.built.clip_index(Some(c))?;
+                    rd.upload_with(&l.built, &l.built.pose(ci, time), None)
+                }
+                None => rd.upload(&l.built),
+            };
             let aspect = w as f32 / h as f32;
             let cam = match yaw {
                 Some(y) => render::orbit_cam(sc.bmin, sc.bmax, y, pitch, aspect, zoom),
@@ -277,6 +347,92 @@ fn run() -> Result<()> {
             img.save(&png)?;
             println!("{}", json!({"render": png, "ms": t.elapsed().as_millis()}));
         }
+        Cmd::Anim { scene, clip, frames, size, view, yaw, pitch, mode, video, gif, vsize, out } => {
+            let l = load(&scene)?;
+            let b = &l.built;
+            let ci = b.clip_index(clip.as_deref())?;
+            let c = &b.clips[ci];
+            let t = Instant::now();
+            // every sampled pose: per-frame checks + steady camera bounds
+            let mut union: Option<(glam::Vec3, glam::Vec3)> = None;
+            let mut warnings = Vec::new();
+            let rest = b.bounds();
+            for &tm in &c.times {
+                if let Some((lo, hi)) = b.bounds_with(&b.pose(ci, tm)) {
+                    union = Some(match union {
+                        Some((a, z)) => (a.min(lo), z.max(hi)),
+                        None => (lo, hi),
+                    });
+                    let ground = rest.map(|r| r.0.y.min(0.0)).unwrap_or(0.0);
+                    if lo.y < ground - 0.005 && warnings.len() < 5 {
+                        warnings.push(format!("t={tm:.2}s: goes {:.3} m below the ground", ground - lo.y));
+                    }
+                }
+            }
+            let rd = render::Renderer::new()?;
+            let opts = render::Opts { mode: mode_id(&mode)?, wire: false, grid: true, exposure: 1.0 };
+            let cam_for = |sc: &render::SceneGpu, aspect: f32| -> Result<render::Camera> {
+                Ok(match yaw {
+                    Some(y) => render::orbit_cam(sc.bmin, sc.bmax, y, pitch, aspect, 1.0),
+                    None => render::named_view(&view, sc.bmin, sc.bmax, aspect)?.cam,
+                })
+            };
+            let n = frames.clamp(1, 24);
+            let mut tiles = Vec::new();
+            for k in 0..n {
+                let tm = if n == 1 { 0.0 } else if c.looping { c.length * k as f32 / n as f32 } else { c.length * k as f32 / (n - 1) as f32 };
+                let sc = rd.upload_with(b, &b.pose(ci, tm), union);
+                tiles.push((rd.render(&sc, &cam_for(&sc, 1.0)?, size, size, &opts)?, format!("T={tm:.2}S")));
+            }
+            let dir = out_dir(&scene, &out)?;
+            let cols = if n <= 6 { n } else { n.div_ceil(2) };
+            let footer = vec![format!(
+                "{} / CLIP {}  {:.2}S{}  {} TRACKS  {} FRAMES @ {:.0} FPS",
+                b.name.to_uppercase(),
+                c.name.to_uppercase(),
+                c.length,
+                if c.looping { " LOOP" } else { "" },
+                c.channels.len(),
+                c.times.len(),
+                if c.length > 0.0 { (c.times.len() - 1) as f32 / c.length } else { 0.0 }
+            )];
+            let img = sheet::compose(&tiles, cols, &footer);
+            let png = dir.join(format!("{}.{}.strip.png", stem(&scene), c.name));
+            img.save(&png)?;
+            let mut vid = None;
+            if video || gif {
+                let tmp = dir.join(format!(".{}-{}-frames", stem(&scene), c.name));
+                std::fs::create_dir_all(&tmp)?;
+                let fps = if c.length > 0.0 { ((c.times.len() - 1) as f32 / c.length).round().max(1.0) as u32 } else { 30 };
+                // loops: skip the last sample (same pose as the first)
+                let count = if c.looping { c.times.len() - 1 } else { c.times.len() };
+                let mut res = Ok(());
+                for (k, &tm) in c.times.iter().take(count.max(1)).enumerate() {
+                    let sc = rd.upload_with(b, &b.pose(ci, tm), union);
+                    match cam_for(&sc, 1.0).and_then(|cam| rd.render(&sc, &cam, vsize, vsize, &opts)) {
+                        Ok(img) => img.save(tmp.join(format!("f{k:04}.png")))?,
+                        Err(e) => {
+                            res = Err(e);
+                            break;
+                        }
+                    }
+                }
+                let ext = if gif { "gif" } else { "mp4" };
+                let v = dir.join(format!("{}.{}.{ext}", stem(&scene), c.name));
+                let res = res.and_then(|_| encode_video(&tmp, fps, gif, &v));
+                std::fs::remove_dir_all(&tmp).ok();
+                res?;
+                vid = Some(v);
+            }
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&json!({
+                    "strip": png, "video": vid, "clip": c.name, "length": ((c.length as f64) * 1000.0).round() / 1000.0, "loop": c.looping,
+                    "ms": {"script": l.ms_script, "build": l.ms_build, "render": t.elapsed().as_millis()},
+                    "warnings": warnings, "clips": clip_summary(b),
+                }))?
+            );
+        }
         Cmd::Turntable { scene, frames, size, fps, pitch, mode, gif, out } => {
             let l = load(&scene)?;
             let t = Instant::now();
@@ -294,19 +450,9 @@ fn run() -> Result<()> {
             }
             let ext = if gif { "gif" } else { "mp4" };
             let video = dir.join(format!("{}.turntable.{ext}", stem(&scene)));
-            let pattern = tmp.join("f%04d.png");
-            let mut cmd = std::process::Command::new("ffmpeg");
-            cmd.args(["-y", "-loglevel", "error", "-framerate", &fps.to_string(), "-i"]).arg(&pattern);
-            if gif {
-                cmd.args(["-vf", "split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=4"]);
-            } else {
-                cmd.args(["-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "20"]);
-            }
-            let status = cmd.arg(&video).status().context("ffmpeg not found (brew install ffmpeg)")?;
+            let res = encode_video(&tmp, fps, gif, &video);
             std::fs::remove_dir_all(&tmp).ok();
-            if !status.success() {
-                bail!("ffmpeg failed");
-            }
+            res?;
             println!("{}", json!({"video": video, "frames": frames, "ms": t.elapsed().as_millis()}));
         }
     }

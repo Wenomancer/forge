@@ -59,6 +59,42 @@ def main(path):
             if p.get("material", 0) >= len(doc.get("materials", [])):
                 errs.append(f"mesh {mi} prim {pi}: bad material")
             tris += len(idx) // 3
+    # animations: sampler inputs increasing with min/max, outputs match, targets valid, unit quaternions
+    clips = []
+    for ai, an in enumerate(doc.get("animations", [])):
+        for si, sm in enumerate(an["samplers"]):
+            ia = doc["accessors"][sm["input"]]
+            if "min" not in ia or "max" not in ia:
+                errs.append(f"animation {ai} sampler {si}: input accessor needs min/max")
+            t = read(sm["input"])
+            if any(b <= a for a, b in zip(t, t[1:])):
+                errs.append(f"animation {ai} sampler {si}: times not strictly increasing")
+            if t and (abs(t[0] - ia.get("min", [t[0]])[0]) > 1e-6 or abs(t[-1] - ia.get("max", [t[-1]])[0]) > 1e-6):
+                errs.append(f"animation {ai} sampler {si}: input min/max wrong")
+            oa = doc["accessors"][sm["output"]]
+            if oa["count"] != ia["count"]:
+                errs.append(f"animation {ai} sampler {si}: output count {oa['count']} != input count {ia['count']}")
+            if "target" in views[ia["bufferView"]] or "target" in views[oa["bufferView"]]:
+                errs.append(f"animation {ai} sampler {si}: animation bufferViews must not have a target")
+            if sm.get("interpolation", "LINEAR") not in ("LINEAR", "STEP", "CUBICSPLINE"):
+                errs.append(f"animation {ai} sampler {si}: bad interpolation")
+        for ci, ch in enumerate(an["channels"]):
+            tgt = ch["target"]
+            if tgt.get("node", -1) >= len(doc["nodes"]):
+                errs.append(f"animation {ai} channel {ci}: bad node")
+            sm = an["samplers"][ch["sampler"]]
+            oa = doc["accessors"][sm["output"]]
+            want = {"rotation": "VEC4", "translation": "VEC3", "scale": "VEC3"}.get(tgt["path"])
+            if want != oa["type"]:
+                errs.append(f"animation {ai} channel {ci}: {tgt['path']} needs {want}, got {oa['type']}")
+            if tgt["path"] == "rotation":
+                q = read(sm["output"])
+                for k in range(0, len(q), 4):
+                    if abs(sum(c * c for c in q[k:k + 4]) - 1) > 1e-3:
+                        errs.append(f"animation {ai} channel {ci}: quaternion {k // 4} not unit")
+                        break
+        tin = doc["accessors"][an["samplers"][0]["input"]] if an["samplers"] else {}
+        clips.append({"name": an.get("name"), "channels": len(an["channels"]), "length": tin.get("max", [0])[0]})
     # node graph: every node reachable once from the scene root, no cycles
     seen = set()
     def walk(n):
@@ -80,7 +116,7 @@ def main(path):
     if len(seen) != len(doc["nodes"]):
         errs.append(f"{len(doc['nodes']) - len(seen)} nodes not reachable from the scene")
     print(json.dumps({"file": path, "ok": not errs, "nodes": len(doc["nodes"]), "meshes": len(doc.get("meshes", [])),
-                      "materials": len(doc.get("materials", [])), "tris": tris, "errors": errs[:20]}))
+                      "materials": len(doc.get("materials", [])), "tris": tris, "animations": clips, "errors": errs[:20]}))
     return 0 if not errs else 1
 
 if __name__ == "__main__":

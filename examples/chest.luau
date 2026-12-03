@@ -41,6 +41,19 @@ local function planks(z)
 	return out
 end
 
+-- animation: a small unlock jolt, then the lid swings open around its back edge (X axis),
+-- overshoots a little and settles
+clip{ name = "open", length = 1.5,
+	{ node = "lid", rot = { { 0, { 0, 0, 0 } }, { 0.12, { -4, 0, 0 } }, { 0.3, { 0, 0, 0 } }, { 1.2, { -108, 0, 0 }, "out" }, { 1.5, { -102, 0, 0 } } } },
+}
+-- a loop: the lid lifts a crack and drops back, like something inside is pushing
+clip{ name = "peek", length = 2.0, loop = true,
+	{ node = "lid", rot = function(t)
+		local x = math.max(0, math.sin(t / 2.0 * math.pi * 2))
+		return { -14 * x * x, 0, 0 }
+	end },
+}
+
 return group{ name = "chest",
 	box{ name = "body", size = { W, H, D }, bevel = 0.01, pivot = "bottom", mat = wood },
 	planks(D / 2), planks(-D / 2),

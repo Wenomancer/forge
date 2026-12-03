@@ -1,7 +1,7 @@
 //! Binary glTF 2.0 (.glb) writer: node hierarchy with TRS, one mesh per part,
 //! one primitive per material, PBR metallic-roughness materials.
 
-use crate::build::{Built, ExNode};
+use crate::build::{Built, ChanPath, ExNode};
 use anyhow::Result;
 use serde_json::{Value, json};
 use std::path::Path;
@@ -21,6 +21,15 @@ impl Bin {
         self.data.extend_from_slice(bytes);
         self.views.push(json!({"buffer": 0, "byteOffset": off, "byteLength": bytes.len(), "target": target}));
         self.views.len() - 1
+    }
+
+    /// Buffer view for non-vertex data (animation): no `target`.
+    fn plain_view(&mut self, bytes: &[u8]) -> usize {
+        let v = self.view(bytes, 0);
+        if let Some(o) = self.views[v].as_object_mut() {
+            o.remove("target");
+        }
+        v
     }
 
     fn accessor(&mut self, view: usize, comp: u32, count: usize, ty: &str, minmax: Option<([f32; 3], [f32; 3])>) -> usize {
@@ -82,6 +91,7 @@ pub fn write_glb(b: &Built, path: &Path) -> Result<()> {
     let mut nodes: Vec<Value> = Vec::new();
     fn add_node(n: &ExNode, nodes: &mut Vec<Value>, part_mesh: &[Option<usize>]) -> usize {
         let idx = nodes.len();
+        debug_assert_eq!(idx, n.id, "glTF node order must match ExNode ids");
         nodes.push(Value::Null);
         let mut v = json!({"name": n.name});
         if n.t.length_squared() > 0.0 {
@@ -104,6 +114,33 @@ pub fn write_glb(b: &Built, path: &Path) -> Result<()> {
         idx
     }
     let root = add_node(&b.root, &mut nodes, &part_mesh);
+
+    let mut animations: Vec<Value> = Vec::new();
+    for c in &b.clips {
+        let tb = f32_bytes(&c.times);
+        let tv = bin.plain_view(&tb);
+        let t0 = c.times.first().copied().unwrap_or(0.0);
+        let t1 = c.times.last().copied().unwrap_or(0.0);
+        let mut ta = json!({"bufferView": tv, "componentType": 5126, "count": c.times.len(), "type": "SCALAR"});
+        ta["min"] = json!([t0]);
+        ta["max"] = json!([t1]);
+        bin.accessors.push(ta);
+        let tacc = bin.accessors.len() - 1;
+        let mut samplers = Vec::new();
+        let mut channels = Vec::new();
+        for ch in &c.channels {
+            let (data, ty, path): (Vec<f32>, &str, &str) = match ch.path {
+                ChanPath::Rot => (ch.quats.iter().flat_map(|q| q.normalize().to_array()).collect(), "VEC4", "rotation"),
+                ChanPath::Pos => (ch.vecs.iter().flat_map(|v| v.to_array()).collect(), "VEC3", "translation"),
+                ChanPath::Scale => (ch.vecs.iter().flat_map(|v| v.to_array()).collect(), "VEC3", "scale"),
+            };
+            let ov = bin.plain_view(&f32_bytes(&data));
+            let oa = bin.accessor(ov, 5126, c.times.len(), ty, None);
+            samplers.push(json!({"input": tacc, "output": oa, "interpolation": "LINEAR"}));
+            channels.push(json!({"sampler": samplers.len() - 1, "target": {"node": ch.node, "path": path}}));
+        }
+        animations.push(json!({"name": c.name, "samplers": samplers, "channels": channels}));
+    }
 
     let mut uses_strength = false;
     let materials: Vec<Value> = b
@@ -144,6 +181,9 @@ pub fn write_glb(b: &Built, path: &Path) -> Result<()> {
     });
     if !meshes.is_empty() {
         doc["meshes"] = json!(meshes);
+    }
+    if !animations.is_empty() {
+        doc["animations"] = json!(animations);
     }
     if uses_strength {
         doc["extensionsUsed"] = json!(["KHR_materials_emissive_strength"]);

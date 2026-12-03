@@ -75,13 +75,30 @@ Per-part colours: the nearest `add` part wins; a `sub` part with `mat` paints th
 - 2D outlines: `shape.circle(r, n)`, `shape.rect(w, h)`, `shape.rrect(w, h, r, seg)`, `shape.star(points, r_out, r_in)`, `shape.ngon(n, r)`.
 - Standard Luau: `math`, `string`, `table`, loops, functions. `print()` writes to stderr.
 
+## Animation
+Put clips before `return`. A track moves one named node (usually a `group` placed at the pivot: hinge, joint,
+wheel axle). Values are absolute local `pos` / `rot` (degrees) / `scale`, like `at`, `rot`, `scale`.
+```lua
+clip{ name = "open", length = 1.5,                       -- seconds; loop = true for cycles; fps (30)
+  { node = "lid", rot = { {0, {0,0,0}}, {1.2, {-108,0,0}, "out"}, {1.5, {-102,0,0}} } },   -- {time, value [, ease]}
+}
+clip{ name = "idle", length = 2, loop = true,
+  { node = "tail", rot = function(t) return {0, 20 * math.sin(t * math.pi), 0} end },     -- any Luau math
+}
+```
+Ease per track (`ease = "inout"`, the default) or per key: linear, in, out, inout, back (overshoot), bounce, step.
+Keys and functions are sampled at `fps` and exported as glTF animations (one per clip).
+Check motion with `forge anim` (film strip + video); it warns when a pose goes below the ground.
+
 ## Commands
 ```
 forge look <scene> [--size 512] [--views front,side,top,iso] [--mode lit|clay|normals] [--wire]
 forge build <scene>          # out/<name>.glb + check report (JSON)
 forge check <scene>          # check report only
 forge render <scene> [--size 1600x1200] [--view iso|front|...] [--yaw 35 --pitch 20] [--zoom 1] [--mode] [--wire]
+forge render <scene> --clip open --time 0.8   # one pose of a clip
 forge turntable <scene> [--frames 72] [--size 640] [--fps 30] [--gif]
+forge anim <scene> [--clip open] [--frames 8] [--size 320] [--view iso | --yaw 60 --pitch 15] [--video | --gif]
 forge new <file.luau>        # template
 forge api                    # this text
 ```

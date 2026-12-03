@@ -7,6 +7,27 @@ pub struct SceneDesc {
     pub root: Node,
     #[serde(default)]
     pub materials: Vec<MatDesc>,
+    #[serde(default)]
+    pub clips: Vec<ClipDesc>,
+}
+
+/// Animation clip, already sampled at a fixed rate by the prelude.
+#[derive(Deserialize, Debug, Clone)]
+pub struct ClipDesc {
+    pub name: String,
+    pub length: f32,
+    #[serde(rename = "loop", default)]
+    pub looping: bool,
+    pub times: Vec<f32>,
+    pub channels: Vec<ChanDesc>,
+}
+
+#[derive(Deserialize, Debug, Clone)]
+pub struct ChanDesc {
+    pub node: String,
+    /// "pos" | "rot" (euler degrees) | "scale"
+    pub path: String,
+    pub values: Vec<[f32; 3]>,
 }
 
 fn d_rough() -> f32 {
