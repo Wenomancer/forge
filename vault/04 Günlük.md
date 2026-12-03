@@ -216,3 +216,19 @@
     - iNaturalist araştırma düzeyi, "erkek" etiketli, yalnız CC0/CC-BY. 80 fotoğraf indirildi; lisans, atıf ve kaynak `manifest.jsonl`'de.
     - SAM ile kesildi. 34'ü tüm vücut ve yan görünüm. Ayakta ya da yürüyen 8'i seçildi (yatanlar ailede yok); c0 ve c2 ile toplam 10.
     - Yalnız ölçüm için; eğitimde kullanılmıyor.
+  - **Ölçüm (10 gerçek fotoğraf, ortalama siluet örtüşmesi):**
+
+    | | Varsayılan (12 faz içinden en iyisi) | Model tek tahmin | Model + en iyi faz |
+    |---|---|---|---|
+    | v1 (eski veri) | %64,1 | %64,0 | %66,3 |
+    | v2 (ışık + açı çeşitliliği, 16 ayar) | %64,1 | %64,9 | %67,3 |
+    | v3 (geniş menziller) | %64,4 | %64,4 | %66,7 |
+    | Fotoğraftan öğrenilen varsayılan + v2 | %64,6 | %65,3 | %67,6 |
+
+    - c0: %62 → %70 (v2 tek tahmin). Fotoğraf başına oynama ±5 puan; 10 fotoğrafla 1 puanlık fark gürültü.
+    - **Asıl bulgu:** 20 tahminin (2 model × 10 foto) hepsi aynı yöne sapıyor.
+      - Kafa eğimi 7° → ~31° (burun aşağı); kafa ~10 cm daha alçak.
+      - Ağız %11 kısa; yüz halkası ~6 cm önde.
+      - "Kafa uzun gibi" görüntüsünün sebebi buydu. Bu dört değer yeni varsayılan oldu: görsel fark büyük, siluet ortalaması +0,2 puan.
+    - **Darboğaz:** yürüyüş duruşu (bükük, sinsi bacaklar; gerçeklerde sütun gibi dik) ve göğse inen yele kütlesi. `stride` ayarı denendi, duruşu değiştirmedi, çıkarıldı.
+    - Modeller: `forge-ml/models/lion_v2` (en iyi), `lion_v3`. Ölçümler: `forge-ml/runs/eval_v2`, `eval_v3`, `eval_defaults` (sheet.png).

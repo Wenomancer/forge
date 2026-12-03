@@ -42,3 +42,9 @@
 - 2026-12-03 — Maske fotoğrafın kendi yönünde saklanır; aynalama yalnız okurken (`--flip`/`:flip`) yapılır. İki kez aynalamak c2'yi bozmuştu.
 - 2026-12-03 — Tek yan görüntüden mutlak ölçek çıkmaz. Boy, uzunluk ve genişlik ikinci bir görüşten ya da tür ölçü tablosundan gelir; ağ bunları tahmin ediyormuş gibi davranmaz.
 - 2026-12-03 — Akış: önce ağ tahmin eder, uydurma döngüsü kısa bir aramayla inceltir. Darboğaz %70 civarında ailenin ifade gücü: sıradaki iş ML değil, aileye eksik ayarlar.
+- 2026-12-03 — **Kıl, tüy ve yaprak kartla yapılır**, SDF tutam ya da "strands" gürültüsüyle değil (bunlar kil/slime gibi okunuyor). Tek kıl malzemesi + kart başına `tint`. Kartlar halka hâlinde dizilmez (çam ağacı katmanları); kökler dağınık, boylar değişken. Altta küçük, koyu bir hacim.
+- 2026-12-03 — Eğitim verisinde her resim kendi ışığını (rastgele güneş: yön, güç, renk, ortam) ve kamerasını (yan ±25°, eğim 0–22°) taşır. Model kamera açısını da tahmin eder.
+- 2026-12-03 — Ölçüt: `ml/evaluate.py` ile 10 gerçek fotoğrafta ortalama siluet örtüşmesi, hem tek tahminle hem en iyi yürüyüş fazıyla. Test seti eğitimde hiç kullanılmaz.
+  - 8'i iNaturalist "erkek" etiketli, CC0/CC-BY; lisans, atıf ve kaynak kayıtlı.
+  - c0 CC0. c2 CC BY-SA, yalnız test.
+- 2026-12-03 — Adım boyu (`stride`) ayarı denendi ve çıkarıldı: duruşu değiştirmiyor. Bükük bacaklar iskeletin eklem yüksekliklerinden geliyor.

@@ -1,8 +1,11 @@
 # Yapılacaklar
 
 ## Şimdi
-- [ ] Aslan ailesine eksik ayarlar: bacak kalınlığı, göğse inen yele hacmi, gövde derinliği; sınıra dayanan menzilleri genişlet (head_low, head_pitch, fur_light, belly_light). Sonra veri v2 + yeniden eğitim; c0/c2 örtüşmesi %70'in üstüne çıkmalı.
-- [ ] Sentetik ile gerçek arasındaki farkı kapat: Poly Haven HDRI ışığı ve arka planı, renk/ışık oynatma. Gerçek test seti Open Images V7 Lion maskelerinden (yalnız CC BY resimler, lisans kaydıyla).
+- [ ] Yürüyüş duruşu: gerçek aslanlarda bacaklar sütun gibi dik, bizimki bükük ve sinsi. Bu 10 fotoğrafta en büyük siluet farkı. İskelette omuz/kalça yüksekliği ile bacak zinciri oranını düzelt; bir `stance` ayarı olarak aileye ekle.
+- [ ] Boy/uzunluk ölçeklenince yürüyüşte ayak kayıyor (`height=0.85 length=1.2` → 14 cm). walk{} hızı grup ölçeğini hesaba katmalı.
+- [ ] Yele: göğse inen kütle hâlâ az. Gerçek yeleler dirseğe kadar iniyor.
+- [ ] Kart dokusu türleri: `leaf`, `feather` (ağaç testi ve kuşlar için).
+- [ ] Işık için Poly Haven HDRI (CC0) ortamı: şimdiki rastgele güneşten daha gerçekçi.
 - [ ] İkinci görüş (ön ya da 3/4) ile ölçek ayarları: boy, uzunluk, genişlik
 - [ ] Tür ölçü tabloları (PanTHERIA, Serio 2024 kemik ölçüleri, Meachen-Samuels kedigil) → kedigiller bilgi dosyası
 - [ ] Sahibin kalibrasyonu: ~30 kör seçim (15–30 dk), otomatik eleştirmene güvenmeden önce
@@ -21,6 +24,7 @@
 - [ ] MCP sarmalayıcı (look/build/render araç olarak)
 
 ## Bitti
+- [x] 2026-12-03 Motora saç kartları (doku, saydamlık, MSAA kapsaması, gölge, glb MASK) (93dbb46); yele v9 kartlarla, çam ağacı katmanları düzeltildi (43d5090); muzzle/leg/depth/ruff ayarları; işe özel ışık ve kamera; veri v2/v3 + yeniden eğitim; gerçek test seti (10 foto) ve `ml/evaluate.py` (7e0cd36)
 - [x] 2026-12-03 ML döngüsü: SAM 2 kesme, CMA-ES fotoğraf uydurma, 2.000 aslanlık veri, resimden ayara modeli (R² 0,95–0,97 renk/kafa/yele), ağ tahmini + kısa arama (fd03d6d + bu commit); ücretsiz veri kaynakları notu
 - [x] 2026-12-03 GitHub private repo Wenomancer/forge; Khronos validator (0 hata/0 uyarı); Unity ayrı test projesi (glTFast, batchmode, mm uyumu)
 - [x] 2026-12-03 Uzak parça atlama (~7x), pişmiş AO, head_bob/head_sway (00f9be8); aslan v7 (26a76c3), v8 ara sürüm (6aba216)

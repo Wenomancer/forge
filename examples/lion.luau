@@ -8,14 +8,15 @@ local P = params{
 	height = { 1.0, 0.85, 1.15, "whole animal height (y)" },
 	length = { 1.0, 0.85, 1.2, "whole animal length (z)" },
 	head = { 1.2, 1.0, 1.45, "head size" },
-	head_pitch = { 7, -5, 30, "head pitch in degrees, + = nose down" },
-	head_low = { 0, 0, 0.35, "head carried lower, in metres (neck slopes down)" },
-	muzzle = { 1.0, 0.8, 1.15, "muzzle length in front of the eyes" },
-	ruff = { 0, -0.08, 0.08, "how far forward the mane frames the face, in metres (+ = towards the eyes)" },
+	-- head defaults learnt from 10 real walking males (ml/evaluate.py, 2026-12-03): all 20 model guesses agreed
+	head_pitch = { 30, -5, 40, "head pitch in degrees, + = nose down" },
+	head_low = { 0.1, 0, 0.35, "head carried lower, in metres (neck slopes down)" },
+	muzzle = { 0.89, 0.65, 1.15, "muzzle length in front of the eyes" },
+	ruff = { 0.06, -0.08, 0.08, "how far forward the mane frames the face, in metres (+ = towards the eyes)" },
 	leg = { 1.0, 0.85, 1.3, "leg thickness" },
-	depth = { 1.0, 0.88, 1.2, "body depth: chest and belly lower" },
+	depth = { 1.0, 0.8, 1.2, "body depth: chest and belly lower" },
 	mane = { 1.0, 0.5, 1.4, "mane volume (root ring radius, lock thickness)" },
-	mane_len = { 1.0, 0.6, 1.5, "mane lock length" },
+	mane_len = { 1.0, 0.6, 1.8, "mane hair length (long: down over the chest)" },
 	fur_light = { 1.0, 0.7, 1.4, "coat lightness" },
 	fur_red = { 0.5, 0, 1, "coat hue: 0 pale grey-tan, 1 red-gold" },
 	mane_dark = { 0.5, 0, 1, "mane colour: 0 golden, 1 black" },
@@ -325,7 +326,7 @@ local function mane_cards()
 				local len = (0.27 + 0.1 * math.sin(math.pi * u)) * (1 + 0.5 * below) * (0.65 + 0.7 * rnd()) * P.mane_len
 				len = len * (0.75 + 0.3 * s) * (u > 0.8 and 1 - 1.5 * (u - 0.8) or 1)
 				-- under the throat the hair stops above the elbows, so the forelegs swing clear of it
-				if below > 0.2 then len = math.min(len, (root[2] - 0.6) / 0.8) end
+				if below > 0.2 then len = math.min(len, (root[2] - 0.5) / 0.8) end
 				-- golden round the face, mid brown over the neck and shoulders, darkest underneath and deep inside
 				local x = u * 0.5 + below * 0.45 + (1 - s) * 0.2 + (rnd() - 0.5) * 0.2
 				local face = norm(add(radial, { (rnd() - 0.5) * 0.4, (rnd() - 0.5) * 0.3, (rnd() - 0.5) * 0.3 }))
