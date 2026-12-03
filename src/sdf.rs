@@ -75,6 +75,28 @@ pub fn perlin(p: Vec3, seed: u32) -> f32 {
     lerp(lerp(x00, x10, u.y), lerp(x01, x11, u.y), u.z)
 }
 
+/// Cellular noise: distance from `p` to the nearest jittered feature point (one per unit cell).
+fn worley(p: Vec3, seed: u32) -> f32 {
+    let c = p.floor();
+    let (x, y, z) = (c.x as i32, c.y as i32, c.z as i32);
+    let mut best = f32::MAX;
+    for dz in -1..=1 {
+        for dy in -1..=1 {
+            for dx in -1..=1 {
+                let h = hash3(x + dx, y + dy, z + dz, seed);
+                let j = Vec3::new(
+                    (h & 0x3ff) as f32 / 1023.0,
+                    ((h >> 10) & 0x3ff) as f32 / 1023.0,
+                    ((h >> 20) & 0x3ff) as f32 / 1023.0,
+                );
+                let q = Vec3::new((x + dx) as f32, (y + dy) as f32, (z + dz) as f32) + Vec3::splat(0.1) + j * 0.8;
+                best = best.min(q.distance_squared(p));
+            }
+        }
+    }
+    best.sqrt()
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum NoiseKind {
     Bumps,
@@ -164,9 +186,19 @@ impl Noise {
                 if l < 1e-6 {
                     return 0.0;
                 }
-                // constant along rays from the centre: tufts that point outward
+                // constant along rays from the centre, peaked at cell points: pointed tufts
+                // that grow outward; later octaves add smaller tufts between them
                 let q = p / l * (self.radius * self.inv_size);
-                -self.amp * self.ridged(q)
+                let (mut sum, mut norm, mut a, mut f) = (0.0, 0.0, 1.0, 1.0);
+                for o in 0..self.octaves {
+                    let d = worley(q * f, self.seed.wrapping_add(o * 7919));
+                    let t = (1.0 - d / 0.85).max(0.0);
+                    sum += a * t * t * (3.0 - 2.0 * t).max(0.0).sqrt();
+                    norm += a;
+                    a *= 0.45;
+                    f *= 1.9;
+                }
+                -self.amp * sum / norm
             }
         }
     }
@@ -758,6 +790,14 @@ pub fn mesh_field(field: &Field, voxel: f32, refine: usize, target_tris: usize) 
         }
     }
     m.weld(vox * 0.02);
+    let dropped = drop_islands(&mut m, 0.01);
+    if dropped > 0 {
+        let msg = format!("removed {dropped} tiny loose piece(s) (noise crumbs, < 1% of the surface)");
+        note = Some(match note {
+            Some(n) => format!("{n}; {msg}"),
+            None => msg,
+        });
+    }
     let mut mats: Vec<Option<usize>> = m.pos.par_iter().map(|p| field.mat_at(*p, vox)).collect();
     if target_tris > 0 && m.tri_count() > target_tris {
         let debug = std::env::var("FORGE_DEBUG").is_ok();
@@ -799,6 +839,50 @@ pub fn mesh_field(field: &Field, voxel: f32, refine: usize, target_tris: usize) 
     });
     m.nrm = m.pos.par_iter().map(|p| field.grad(*p, h).normalize_or(Vec3::Y)).collect();
     Ok((m, tmats, SculptInfo { voxel: vox, dims, note }))
+}
+
+/// Remove connected pieces with fewer than `frac` of all triangles (only when there is more than
+/// one piece). Returns how many pieces were removed.
+fn drop_islands(m: &mut Mesh, frac: f32) -> usize {
+    let n = m.pos.len();
+    let mut parent: Vec<u32> = (0..n as u32).collect();
+    fn find(p: &mut [u32], mut x: u32) -> u32 {
+        while p[x as usize] != x {
+            p[x as usize] = p[p[x as usize] as usize];
+            x = p[x as usize];
+        }
+        x
+    }
+    for t in m.idx.chunks_exact(3) {
+        for (a, b) in [(t[0], t[1]), (t[1], t[2])] {
+            let (ra, rb) = (find(&mut parent, a), find(&mut parent, b));
+            if ra != rb {
+                parent[ra as usize] = rb;
+            }
+        }
+    }
+    let mut count: std::collections::HashMap<u32, usize> = std::collections::HashMap::new();
+    let roots: Vec<u32> = m.idx.chunks_exact(3).map(|t| find(&mut parent, t[0])).collect();
+    for r in &roots {
+        *count.entry(*r).or_insert(0) += 1;
+    }
+    if count.len() < 2 {
+        return 0;
+    }
+    let total = roots.len() as f32;
+    let small: std::collections::HashSet<u32> = count.iter().filter(|(_, c)| (**c as f32) < total * frac).map(|(r, _)| *r).collect();
+    if small.is_empty() || small.len() == count.len() {
+        return 0;
+    }
+    let mut idx = Vec::with_capacity(m.idx.len());
+    for (t, r) in m.idx.chunks_exact(3).zip(&roots) {
+        if !small.contains(r) {
+            idx.extend_from_slice(t);
+        }
+    }
+    m.idx = idx;
+    m.weld(0.0); // compact unreferenced vertices (eps 0 only merges identical positions)
+    small.len()
 }
 
 /// Triangles whose corners have different materials are cut at edge midpoints so colour
