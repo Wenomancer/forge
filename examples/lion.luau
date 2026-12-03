@@ -2,15 +2,15 @@
 -- skeleton; the mane is ~100 locks grown procedurally around the neck. Guide: shoulder ~1.12 m, nose to rump
 -- ~2.0 m, tail ~0.85 m. Lions are front-heavy: deep narrow chest, big shoulders and forearms, a narrow waist,
 -- lighter hindquarters, round wide paws.
-local fur      = mat{ name = "fur", color = "#bb8d51", rough = 0.85 }
-local fur_dark = mat{ name = "fur_dark", color = "#946a35", rough = 0.85 }
-local belly    = mat{ name = "belly", color = "#dbc296", rough = 0.85 }
-local cream    = mat{ name = "cream", color = "#e6d6b6", rough = 0.85 }
+local fur      = mat{ name = "fur", color = "#ad7a40", rough = 0.85 }
+local fur_dark = mat{ name = "fur_dark", color = "#86592b", rough = 0.85 }
+local belly    = mat{ name = "belly", color = "#e2cc9f", rough = 0.85 }
+local cream    = mat{ name = "cream", color = "#efe4cb", rough = 0.85 }
 local tear     = mat{ name = "tear", color = "#5c3f27", rough = 0.8 }
-local mane_g   = mat{ name = "mane_gold", color = "#b47d3b", rough = 0.9 }
-local mane_m   = mat{ name = "mane_mid", color = "#80491f", rough = 0.9 }
+local mane_g   = mat{ name = "mane_gold", color = "#c48b42", rough = 0.9 }
+local mane_m   = mat{ name = "mane_mid", color = "#74401b", rough = 0.9 }
 local mane_d   = mat{ name = "mane_dark", color = "#3f2313", rough = 0.9 }
-local nose     = mat{ name = "nose", color = "#6e4034", rough = 0.6 }
+local nose     = mat{ name = "nose", color = "#8f4d3f", rough = 0.6 }
 local tuft     = mat{ name = "tuft", color = "#241710", rough = 0.9 }
 local dark     = mat{ name = "dark", color = "#1d1411", rough = 0.4 }
 local amber    = mat{ name = "eye", color = "#c99224", rough = 0.2 }
@@ -28,10 +28,10 @@ local rig = quadruped{
 	-- hip, knee, hock, toe pads: a high hock over a near-upright metatarsus
 	hind = { { 0.17, 0.85, -0.48 }, { 0.19, 0.51, -0.44 }, { 0.19, 0.33, -0.66 }, { 0.19, 0, -0.54 } },
 }
-walk{ rig = rig, name = "walk", length = 1.2, stride = 0.75, duty = 0.62,
+walk{ rig = rig, name = "walk", length = 1.2, stride = 0.66, duty = 0.62,
 	center = { front = 0.7, hind = 0.5 }, offset = { hind = -0.1 }, track = { front = 0.14, hind = 0.15 },
 	lift = { front = 0.15, hind = 0.12 }, roll = { front = 30, hind = 35 }, curl = { front = 100, hind = 38 },
-	bob = 0.02, blade = 0.06, blade_swing = 12, body_roll = 4.5, yaw = 3.5, shift = 0.025,
+	bob = 0.018, blade = 0.06, blade_swing = 12, body_roll = 5.5, yaw = 3.5, shift = 0.025,
 	head = 8, head_bob = 0.55, head_sway = 3, nod = 6, tail = { sway = 30, lag = 0.05, bounce = 9 } }
 
 -- ------------------------------------------------------------ mane: locks grown around the neck
@@ -60,7 +60,7 @@ local function lock(out, root, dir, len, r0, bone, m, droop, curl, melt)
 		end
 		local q = add(p, mul(d, len / n))
 		local r2 = r0 * (1 - 0.8 * i / n)
-		table.insert(out, S.cone{ bone = bone, a = p, b = q, r = r, r2 = r2, blend = i == 1 and 0.035 or (melt or 0.012), mat = m,
+		table.insert(out, S.cone{ bone = bone, a = p, b = q, r = r, r2 = r2, blend = i == 1 and 0.03 or (melt or 0.008), mat = m,
 			mirror = "x" })
 		p, r = q, r2
 	end
@@ -72,42 +72,47 @@ do
 	-- pi / 2 on the left side, pi under the throat (the right side is the mirror image). Locks root just
 	-- under the surface of the mane volume and sweep back and down along it, overlapping like shingles, in three
 	-- clump sizes; their tips flick outwards so the lower edge breaks into uneven tufts.
-	local A0, A1 = { 0, 1.16, 0.72 }, { 0, 1.02, 0.28 }
+	local A0, A1 = { 0, 1.12, 0.72 }, { 0, 1.0, 0.28 }
 	local t = norm(add(A1, mul(A0, -1)))
 	local up = norm(add({ 0, 1, 0 }, mul(t, -t[2])))
-	local rings = { 0, 0.1, 0.2, 0.31, 0.42, 0.53, 0.64, 0.75, 0.86, 0.97 }
+	local rings = { 0, 0.16, 0.33, 0.5, 0.67, 0.84 }
 	for ri, u in ipairs(rings) do
 		local c = lerp(A0, A1, u)
-		local per = 11
+		local per = 8
 		for k = 0, per - 1 do
 			local phi = (k + 0.25 + (ri % 2) * 0.5 + (rnd() - 0.5) * 0.3) / per * math.pi
 			local cp, sp = math.cos(phi), math.sin(phi)
 			local radial = add(mul(up, cp), { sp, 0, 0 })
 			local below = math.max(0, -cp)
-			-- base radius: a slimmer crown behind the ears, a deep ruff under the throat and over the chest
-			local R = 0.22 + 0.05 * math.sin(math.pi * u) + 0.09 * below - (u < 0.1 and 0.04 * math.max(0, cp) or 0)
+			-- base radius: a low crown (no beehive), a deep ruff under the throat and over the chest
+			local R = 0.21 + 0.05 * math.sin(math.pi * u) + 0.1 * below - 0.025 * math.max(0, cp)
 			local root = add(c, mul(radial, R * (0.94 + 0.08 * rnd())))
 			-- the face ring fans out round the face; behind it the locks sweep back and down over the mane
-			local out = u == 0 and 0.7 or 0.3
-			local dir = add(add(mul(t, u == 0 and 0.5 or 1.0), mul(radial, out)), { (rnd() - 0.5) * 0.25, -0.2 - 0.35 * below, 0 })
-			-- three clump sizes; longer on the cheeks and under the throat, shorter over the shoulders
+			local out = u == 0 and 0.8 or 0.3
+			local dir = add(add(mul(t, u == 0 and 0.45 or 1.0), mul(radial, out)), { (rnd() - 0.5) * 0.2, -0.2 - 0.4 * below, 0 })
+			-- three clump sizes: a few big ones carry the shape, small ones break the edge
 			local size = rnd()
-			local cls = size < 0.3 and 1.25 or (size < 0.75 and 1.0 or 0.7)
-			local base = u == 0 and 0.13 or (0.21 + 0.05 * math.sin(math.pi * u)) * (u > 0.8 and 0.7 or 1)
-			local len = base * (1 + 0.45 * below) * cls * (0.75 + 0.5 * rnd())
+			local cls = size < 0.35 and 1.3 or (size < 0.75 and 1.0 or 0.75)
+			local base = u == 0 and 0.17 or (0.25 + 0.05 * math.sin(math.pi * u)) * (u > 0.8 and 0.75 or 1)
+			local len = base * (1 + 0.4 * below) * cls * (0.8 + 0.4 * rnd())
 			-- under the throat the locks stop above the elbows, so the forelegs swing clear of them
 			if below > 0.2 then
 				len = math.min(len, (root[2] - 0.62) / 0.85)
 			end
-			local r0 = (u == 0 and 0.055 or 0.06 + 0.012 * below) * cls * (0.9 + 0.2 * rnd())
+			local r0 = (u == 0 and 0.062 or 0.075 + 0.012 * below) * cls * (0.9 + 0.2 * rnd())
 			local bone = u < 0.2 and "head" or ((u < 0.6 and below < 0.3) and "neck" or "chest")
 			-- golden round the face, mid brown over the neck and shoulders, darkest under the throat and chest
 			local x = u * 0.55 + below * 0.45 + (rnd() - 0.5) * 0.3
 			local m = x < 0.28 and mane_g or (x < 0.7 and mane_m or mane_d)
 			local curl = add(mul(radial, 0.3), { 0, 0.2, 0 })
-			-- the last rings lie on the back: their tips melt into it instead of touching it at a point
-			lock(locks, root, dir, len, r0, bone, m, u == 0 and 0.2 or 0.3, curl, u > 0.8 and 0.035 or nil)
+			lock(locks, root, dir, len, r0, bone, m, u == 0 and 0.2 or 0.3, curl, u > 0.75 and 0.035 or nil)
 		end
+	end
+	-- beard: a few locks under the jaw, hanging down and back between the cheek ruffs
+	for k = 0, 2 do
+		local x = 0.035 + 0.04 * k
+		lock(locks, { x, 1.03, 0.86 - 0.03 * k }, { 0.15 + 0.2 * k, -1, -0.35 }, 0.15 - 0.02 * k, 0.05, "head", mane_g, 0.1,
+			{ 0, 0.1, 0.1 }, 0.03)
 	end
 end
 
@@ -158,7 +163,7 @@ local function scaled(list, o, k, d, pitch)
 	return list
 end
 -- pitch: positive X rotation turns +Z (the nose) down
-local HEAD_O, HEAD_K, HEAD_DZ, HEAD_PITCH = { 0, 1.19, 0.86 }, 1.1, { 0, -0.04, -0.06 }, 12
+local HEAD_O, HEAD_K, HEAD_DZ, HEAD_PITCH = { 0, 1.19, 0.86 }, 1.2, { 0, -0.03, -0.075 }, 7
 local face_shapes = scaled({
 	-- head: broad skull with a flat top, a heavy brow over forward-facing eyes, cheekbones, a long convex nose
 	-- bridge ending in a broad flat nose, a square blunt muzzle with the upper lips (whisker pads) hanging below
@@ -168,17 +173,18 @@ local face_shapes = scaled({
 	S.ellipsoid{ bone = "head", at = { 0.064, 1.292, 1.11 }, r = { 0.068, 0.027, 0.048 }, rot = { 0, 0, -10 }, blend = 0.03,
 		mirror = "x" },                                                                                      -- heavy brow
 	S.ellipsoid{ bone = "head", at = { 0.095, 1.18, 1.03 }, r = { 0.075, 0.08, 0.1 }, blend = 0.06, mirror = "x" }, -- cheeks
-	S.box{ bone = "head", at = { 0, 1.165, 1.15 }, size = { 0.21, 0.14, 0.23 }, round = 0.05, blend = 0.06 },  -- square muzzle
+	S.box{ bone = "head", at = { 0, 1.158, 1.15 }, size = { 0.21, 0.158, 0.23 }, round = 0.05, blend = 0.06 },
+	S.ellipsoid{ bone = "head", at = { 0, 1.1, 1.08 }, r = { 0.1, 0.05, 0.13 }, blend = 0.06 },                -- deep jaw  -- square muzzle
 	S.ellipsoid{ bone = "head", at = { 0, 1.24, 1.165 }, r = { 0.066, 0.046, 0.15 }, blend = 0.05 },           -- convex nose bridge
 	S.ellipsoid{ bone = "head", at = { 0.05, 1.135, 1.252 }, r = { 0.066, 0.055, 0.06 }, blend = 0.04, mirror = "x" }, -- whisker pads
-	S.ellipsoid{ bone = "head", at = { 0, 1.088, 1.19 }, r = { 0.056, 0.03, 0.058 }, blend = 0.05 },           -- chin, tucked
-	S.ellipsoid{ bone = "head", at = { 0, 1.226, 1.302 }, r = { 0.047, 0.024, 0.028 }, rot = { -18, 0, 0 }, blend = 0.02 }, -- nose
+	S.ellipsoid{ bone = "head", at = { 0, 1.082, 1.21 }, r = { 0.062, 0.034, 0.062 }, blend = 0.05 },           -- chin, tucked
+	S.ellipsoid{ bone = "head", at = { 0, 1.222, 1.285 }, r = { 0.043, 0.022, 0.024 }, rot = { -18, 0, 0 }, blend = 0.02 }, -- nose
 	S.ellipsoid{ at = { 0.063, 1.258, 1.143 }, r = { 0.042, 0.021, 0.016 }, rot = { 0, 0, -14 }, op = "sub", blend = 0.008,
 		mirror = "x" },                                                                                      -- eye sockets
 	-- ears: small and round, on the sides of the skull in front of the mane, a shallow bowl in front
-	S.ellipsoid{ bone = "head", at = { 0.14, 1.34, 0.92 }, r = { 0.05, 0.054, 0.024 }, rot = { -12, 24, -36 }, blend = 0.04,
+	S.ellipsoid{ bone = "head", at = { 0.14, 1.33, 0.915 }, r = { 0.045, 0.048, 0.022 }, rot = { -12, 24, -36 }, blend = 0.04,
 		mirror = "x" },
-	S.ellipsoid{ at = { 0.147, 1.345, 0.94 }, r = { 0.031, 0.035, 0.008 }, rot = { -12, 24, -36 }, op = "sub", blend = 0.008,
+	S.ellipsoid{ at = { 0.147, 1.335, 0.933 }, r = { 0.027, 0.03, 0.008 }, rot = { -12, 24, -36 }, op = "sub", blend = 0.008,
 		mirror = "x" },
 }, HEAD_O, HEAD_K, HEAD_DZ, HEAD_PITCH)
 local face_paint = scaled({
@@ -187,15 +193,16 @@ local face_paint = scaled({
 	S.ellipsoid{ at = { 0.05, 1.12, 1.28 }, r = { 0.05, 0.032, 0.04 }, op = "paint", blend = 0.035, mirror = "x", mat = cream }, -- whisker pads
 	S.ellipsoid{ at = { 0.062, 1.252, 1.145 }, r = { 0.05, 0.034, 0.03 }, rot = { 0, 0, -14 }, op = "paint", blend = 0.015,
 		mirror = "x", mat = cream },                                                                         -- round the eyes
-	S.ellipsoid{ at = { 0.145, 1.343, 0.934 }, r = { 0.034, 0.038, 0.013 }, rot = { -12, 24, -36 }, op = "paint", blend = 0.01,
-		mirror = "x", mat = belly },                                                                         -- inside the ears
-	S.ellipsoid{ at = { 0.133, 1.337, 0.903 }, r = { 0.057, 0.061, 0.013 }, rot = { -12, 24, -36 }, op = "paint", mirror = "x",
+	S.ellipsoid{ at = { 0.145, 1.333, 0.928 }, r = { 0.026, 0.029, 0.012 }, rot = { -12, 24, -36 }, op = "paint", blend = 0.01,
+		mirror = "x", mat = fur_dark },                                                                         -- inside the ears
+	S.ellipsoid{ at = { 0.133, 1.327, 0.898 }, r = { 0.051, 0.055, 0.013 }, rot = { -12, 24, -36 }, op = "paint", mirror = "x",
 		mat = dark },                                                                                        -- ear backs
 	S.capsule{ a = { 0.04, 1.24, 1.16 }, b = { 0.048, 1.17, 1.262 }, r = 0.008, op = "paint", blend = 0.008, mirror = "x", mat = tear },
 	S.capsule{ a = { 0.0, 1.2, 1.31 }, b = { 0.0, 1.16, 1.31 }, r = 0.005, op = "paint", mat = dark },                -- philtrum
-	S.capsule{ a = { 0.02, 1.09, 1.29 }, b = { 0.1, 1.09, 1.19 }, r = 0.009, op = "paint", mirror = "x", mat = dark }, -- lip line
-	S.ellipsoid{ at = { 0, 1.226, 1.31 }, r = { 0.049, 0.027, 0.028 }, rot = { -18, 0, 0 }, op = "paint", mat = nose },
-	S.ellipsoid{ at = { 0.019, 1.214, 1.326 }, r = { 0.012, 0.008, 0.015 }, op = "paint", mirror = "x", mat = dark }, -- nostrils
+	S.capsule{ a = { 0.015, 1.095, 1.29 }, b = { 0.105, 1.088, 1.18 }, r = 0.012, op = "paint", mirror = "x", mat = dark }, -- lip line
+	S.ellipsoid{ at = { 0, 1.222, 1.298 }, r = { 0.048, 0.027, 0.03 }, rot = { -18, 0, 0 }, op = "paint", mat = dark },   -- nose outline
+	S.ellipsoid{ at = { 0, 1.225, 1.297 }, r = { 0.039, 0.021, 0.03 }, rot = { -18, 0, 0 }, op = "paint", mat = nose },
+	S.ellipsoid{ at = { 0.017, 1.213, 1.312 }, r = { 0.011, 0.007, 0.014 }, op = "paint", mirror = "x", mat = dark }, -- nostrils
 	S.ellipsoid{ at = { 0.063, 1.258, 1.13 }, r = { 0.049, 0.028, 0.04 }, rot = { 0, 0, -14 }, op = "paint", mirror = "x", mat = dark }, -- eye rims
 	S.ellipsoid{ at = { 0.063, 1.258, 1.13 }, r = { 0.039, 0.021, 0.04 }, rot = { 0, 0, -14 }, op = "paint", mirror = "x", mat = amber },
 	S.ellipsoid{ at = { 0.065, 1.258, 1.15 }, r = { 0.011, 0.016, 0.04 }, op = "paint", mirror = "x", mat = dark },    -- pupils
@@ -210,9 +217,9 @@ return group{ name = "lion",
 		S.ellipsoid{ bone = "chest", at = { 0, 0.86, 0.2 }, r = { 0.27, 0.31, 0.42 } },
 		S.ellipsoid{ bone = "chest", at = { 0, 0.78, 0.42 }, r = { 0.22, 0.24, 0.18 }, blend = 0.14 },
 		S.ellipsoid{ bone = "spine", at = { 0, 0.88, -0.15 }, r = { 0.205, 0.225, 0.37 }, blend = 0.2 },
-		S.ellipsoid{ bone = "spine", at = { 0, 0.69, -0.25 }, r = { 0.15, 0.1, 0.2 }, blend = 0.15 },           -- belly fold
-		S.ellipsoid{ bone = "hips", at = { 0, 0.95, -0.47 }, r = { 0.2, 0.18, 0.23 }, blend = 0.16 },             -- croup
-		S.ellipsoid{ bone = "hips", at = { 0.1, 0.84, -0.6 }, r = { 0.11, 0.18, 0.13 }, blend = 0.1, mirror = "x" }, -- rump
+		S.ellipsoid{ bone = "spine", at = { 0, 0.675, -0.24 }, r = { 0.165, 0.11, 0.22 }, blend = 0.15 },           -- belly fold
+		S.ellipsoid{ bone = "hips", at = { 0, 0.925, -0.47 }, r = { 0.2, 0.18, 0.23 }, blend = 0.16 },             -- croup
+		S.ellipsoid{ bone = "hips", at = { 0.1, 0.825, -0.6 }, r = { 0.11, 0.18, 0.13 }, blend = 0.1, mirror = "x" }, -- rump
 		S.ellipsoid{ bone = "scapula_L", at = { 0.135, 1.02, 0.31 }, r = { 0.075, 0.16, 0.12 }, rot = { -18, 0, 0 },
 			blend = 0.1, mirror = "x" },                                                                         -- shoulder blades
 		-- front legs: point of the shoulder, triceps behind, elbow point, a muscular forearm tapering to a slim
@@ -245,13 +252,14 @@ return group{ name = "lion",
 		S.sphere{ bone = "foot_L", at = { 0.176, 0.035, -0.55 }, r = 0.035, blend = 0.012, mirror = "x" },
 		S.sphere{ bone = "foot_L", at = { 0.21, 0.035, -0.55 }, r = 0.035, blend = 0.012, mirror = "x" },
 		S.sphere{ bone = "foot_L", at = { 0.242, 0.033, -0.565 }, r = 0.033, blend = 0.012, mirror = "x" },
+		S.noise{ amp = 0.003, size = 0.03, kind = "bumps", seed = 21 },
 		-- neck under the mane
 		S.capsule{ bone = "neck", a = { 0, 1.0, 0.4 }, b = { 0, 1.11, 0.7 }, r = 0.18, blend = 0.12 },
 		face_shapes,
 		-- mane volume under the locks
-		S.ellipsoid{ bone = "neck", at = { 0, 1.1, 0.58 }, r = { 0.28, 0.33, 0.3 }, blend = 0.1, mat = mane_m,
+		S.ellipsoid{ bone = "neck", at = { 0, 1.06, 0.57 }, r = { 0.27, 0.3, 0.3 }, blend = 0.1, mat = mane_m,
 			noise = { amp = 0.02, size = 0.06, kind = "strands", seed = 2 } },
-		S.ellipsoid{ bone = "head", at = { 0, 1.265, 0.7 }, r = { 0.22, 0.13, 0.15 }, blend = 0.08, mat = mane_g,
+		S.ellipsoid{ bone = "head", at = { 0, 1.25, 0.71 }, r = { 0.21, 0.12, 0.15 }, blend = 0.08, mat = mane_m,
 			noise = { amp = 0.02, size = 0.05, kind = "strands", seed = 3 } },                                   -- crown
 		S.ellipsoid{ bone = "head", at = { 0.165, 1.09, 0.78 }, r = { 0.11, 0.18, 0.12 }, blend = 0.06, mat = mane_g, mirror = "x",
 			noise = { amp = 0.015, size = 0.05, kind = "strands", seed = 4 } },                                  -- sideburns
@@ -261,16 +269,16 @@ return group{ name = "lion",
 			noise = { amp = 0.02, size = 0.06, kind = "strands", seed = 6 } },                                   -- over the shoulders
 		locks,
 		-- tail: thick base, tapering along the curve, the tip curling up into a dark tuft
-		S.cone{ bone = "tail1", a = { 0, 1.01, -0.66 }, b = { 0, 0.886, -0.766 }, r = 0.055, r2 = 0.045, blend = 0.05 },
+		S.cone{ bone = "tail1", a = { 0, 1.01, -0.66 }, b = { 0, 0.886, -0.766 }, r = 0.065, r2 = 0.047, blend = 0.05 },
 		S.cone{ bone = "tail2", a = { 0, 0.886, -0.766 }, b = { 0, 0.76, -0.865 }, r = 0.045, r2 = 0.039, blend = 0.012 },
 		S.cone{ bone = "tail3", a = { 0, 0.76, -0.865 }, b = { 0, 0.63, -0.94 }, r = 0.039, r2 = 0.034, blend = 0.012 },
 		S.cone{ bone = "tail4", a = { 0, 0.63, -0.94 }, b = { 0, 0.515, -1.001 }, r = 0.034, r2 = 0.03, blend = 0.012 },
 		S.cone{ bone = "tail5", a = { 0, 0.515, -1.001 }, b = { 0, 0.433, -1.075 }, r = 0.03, r2 = 0.027, blend = 0.012 },
 		S.cone{ bone = "tail6", a = { 0, 0.433, -1.075 }, b = { 0, 0.402, -1.16 }, r = 0.027, r2 = 0.026, blend = 0.012 },
 		S.cone{ bone = "tail7", a = { 0, 0.402, -1.16 }, b = { 0, 0.398, -1.235 }, r = 0.026, r2 = 0.025, blend = 0.012 },
-		S.ellipsoid{ bone = "tail7", at = { 0, 0.392, -1.3 }, r = { 0.042, 0.042, 0.105 }, rot = { 6, 0, 0 }, blend = 0.035, mat = tuft,
+		S.ellipsoid{ bone = "tail7", at = { 0, 0.392, -1.31 }, r = { 0.058, 0.058, 0.12 }, rot = { 6, 0, 0 }, blend = 0.035, mat = tuft,
 			noise = { amp = 0.012, size = 0.03, kind = "strands", seed = 7 } },
-		S.ellipsoid{ bone = "tail7", at = { 0, 0.388, -1.37 }, r = { 0.028, 0.028, 0.06 }, rot = { 10, 0, 0 }, blend = 0.03, mat = tuft },
+		S.ellipsoid{ bone = "tail7", at = { 0, 0.385, -1.4 }, r = { 0.035, 0.035, 0.07 }, rot = { 10, 0, 0 }, blend = 0.03, mat = tuft },
 		-- colour: soft for big areas (darker back, pale belly and inner legs, cream muzzle and chin, light
 		-- rings round the eyes, dark tear lines down the nose), hard for small crisp details
 		S.ellipsoid{ at = { 0, 1.13, -0.15 }, r = { 0.17, 0.13, 0.62 }, op = "paint", blend = 0.1, mat = fur_dark,
