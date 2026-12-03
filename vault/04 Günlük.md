@@ -70,3 +70,11 @@
   - **Araştırma başladı:**
     - market-intel oturum 4, fırsat `forge-ai-3d-engine`.
     - Dört paralel araştırmacı: ticari üreticiler; prosedürel/ajan + rig araçları; teknik durum; geliştirici şikayetleri.
+  - **Araştırma bitti:** `market-intel/reports/2026-12-03-ai-3d-forge.md`.
+    - Bulut sinir ağı üreticileri parayı topluyor: Meshy $100M ARR (beyan), Tripo $845M yatırım.
+    - Bizim yaklaşımı iki rakip zaten yapıyor:
+      - Kiln: ücretsiz, MIT, yerel, ajan + MCP.
+      - Polyfork: 3.798 parametrik model, düşük poligonlu olanlar ücretsiz, MCP; ~213 ömür boyu koltuk satılmış.
+    - Şeytanın avukatı: ücretli "her şey motoru" RED (32/100); iç araç olarak ölçerek ilerle. Puan 38/100.
+    - Bulut bizim yaklaşım için gerekmiyor.
+    - Testler önerildi: T1 (5 gerçek ihtiyaç), T2 (kör karşılaştırma), T3 (itch paketi). Karar sahibin.
