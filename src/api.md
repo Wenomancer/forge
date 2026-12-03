@@ -1,0 +1,89 @@
+# forge scene API (Luau)
+
+A scene is a `.luau` file that **returns a node** (usually `group{ ... }`). Everything is plain data;
+forge builds the geometry, renders it on the GPU and exports glTF.
+
+Conventions: meters, **Y up**, the asset's **front faces +Z**, ground is y = 0. Rotations are degrees
+`rot = {x, y, z}` applied X, then Y, then Z (world axes). Vectors are `{x, y, z}` or a single number.
+
+## Workflow (for the AI)
+1. Write/edit `name.luau`.
+2. `forge look name.luau` → contact sheet PNG (front / side / top / 3-4) + check report. Read the PNG.
+3. Fix what is wrong (proportions, floating parts, holes), repeat.
+4. `forge build name.luau` → `out/name.glb` for Unity/Godot/web. `forge render` / `forge turntable` for presentation.
+
+## Common parameters (every node)
+| key | meaning |
+|---|---|
+| `name` | node name (exported; `_L`/`_R` suffixes are swapped by `mirror`) |
+| `at` | position in the parent's space |
+| `rot` | rotation in degrees `{x, y, z}` |
+| `scale` | number or `{x, y, z}` |
+| `align` | direction: the node's local +Y axis is turned to point this way (before `rot`) |
+| `mat` | material from `mat{}` or a color (`"#aa7744"`, `"wood"`, `{r,g,b}`) — inherited by children |
+| `pivot` | `"center"` (default), `"bottom"` (bottom centre at the origin: easy stacking), `"top"`, `"bbox"` |
+| `flat` | `true` = faceted low-poly shading |
+| children | any node can hold child nodes in its list part: `box{ size = 1, sphere{ r = 0.1, at = {0, 0.6, 0} } }` |
+
+## Materials
+```lua
+local wood  = mat{ color = "#9a6a3a", rough = 0.8 }
+local steel = mat{ color = "steel", metal = 1, rough = 0.3 }
+local lamp  = mat{ color = "#ffe9b0", emit = "#ffd27a", glow = 3 }
+```
+Color names: white black grey gray darkgrey red darkred green darkgreen blue navy yellow orange brown tan
+wood darkwood gold silver iron steel copper bronze stone sand skin fur leaf grass water pink purple cyan cream bone.
+
+## Primitives (all centred on their origin unless `pivot` says otherwise)
+| constructor | parameters (defaults) |
+|---|---|
+| `box{}` | `size` (1), `bevel` (0, rounded edge radius), `bseg` (3) |
+| `cyl{}` | `r`, `h`, `r2` (= r, top radius), `seg` (32), `bevel`, `bseg`; or `a`, `b` endpoints instead of `h`/`at` |
+| `cone{}` | `r`, `h`, `r2` (0), `seg`; or `a`, `b` |
+| `sphere{}` | `r` (0.5), `seg` (32) |
+| `capsule{}` | `r`, `h` (distance between the two sphere centres), `seg` (24); or `a`, `b` |
+| `torus{}` | `R` (ring radius), `r` (tube radius), `seg` (48), `rseg` (16); lies in the XZ plane |
+| `lathe{}` | `pts` = list of `{radius, y}` revolved around Y, `seg` (32), `smooth` (30° crease angle), `closed` |
+| `extrude{}` | `pts` = 2D outline `{x, y}` in the XY plane, `depth` (0.1, along Z), `bevel`, `bseg`, `smooth` |
+| `tube{}` | `path` = list of `{x,y,z}`, `r` or `radii` (one per point, 0 = pointed), `seg` (12), `caps` (true), `smooth` (0 = straight segments, n = n extra points per segment) |
+| `plane{}` | `size` = `{w, d}` on XZ facing +Y, `div` (1) |
+| `group{}` | only children |
+
+## Sculpt (organic shapes: creatures, rocks, blobs)
+```lua
+sculpt{ voxel = 0.01, tris = 12000, mat = fur,
+  S.ellipsoid{ at = {0, 0.7, 0}, r = {0.25, 0.22, 0.45} },
+  S.sphere{ at = {0, 0.9, 0.5}, r = 0.18, blend = 0.08 },                 -- smooth union
+  S.cone{ a = {0.15, 0.6, 0.3}, b = {0.15, 0.05, 0.32}, r = 0.07, r2 = 0.05, blend = 0.04, mirror = "x" },
+  S.sphere{ at = {0.08, 0.95, 0.66}, r = 0.03, op = "sub", blend = 0.01 }, -- carve
+  S.sphere{ at = {0, 0.9, 0.7}, r = 0.05, mat = "black", blend = 0.02 },   -- per-part color
+}
+```
+Shapes: `S.sphere{r}`, `S.ellipsoid{r = {x,y,z}}`, `S.box{size, round}`, `S.capsule{a, b, r}`,
+`S.cone{a, b, r, r2}` (rounded cone: limbs, tails, horns), `S.cyl{a, b, r, round}`, `S.torus{R, r}`.
+Part options: `at`, `rot`, `op` = `"add"` | `"sub"` | `"inter"`, `blend` (smooth radius, m), `mat`, `mirror` = `"x"`.
+Parts apply in order; the first must be `add`. `voxel` sets detail (smaller = finer, slower, more triangles).
+`tris` (0 = off) reduces the mesh to about that many triangles (quadric decimation, surface re-projected,
+colour borders kept): use 3000-15000 for game assets. `refine` (3) = surface projection steps.
+Per-part colours: the nearest `add` part wins; a `sub` part with `mat` paints the cut it makes.
+
+## Helpers
+- `mirror(node, "x")` → `{node, mirroredCopy}` (put it in a group). `leg_L` becomes `leg_R`.
+- `array(node, {count = 5, step = {0.3, 0, 0}})` → list of copies.
+- `radial(node, {count = 8, axis = "y", start = 0, span = 360})` → copies rotated around the parent's axis.
+- `copy(node, {at =, rot =, scale =, name =, mat =})` → deep copy.
+- 2D outlines: `shape.circle(r, n)`, `shape.rect(w, h)`, `shape.rrect(w, h, r, seg)`, `shape.star(points, r_out, r_in)`, `shape.ngon(n, r)`.
+- Standard Luau: `math`, `string`, `table`, loops, functions. `print()` writes to stderr.
+
+## Commands
+```
+forge look <scene> [--size 512] [--views front,side,top,iso] [--mode lit|clay|normals] [--wire]
+forge build <scene>          # out/<name>.glb + check report (JSON)
+forge check <scene>          # check report only
+forge render <scene> [--size 1600x1200] [--view iso|front|...] [--yaw 35 --pitch 20] [--zoom 1] [--mode] [--wire]
+forge turntable <scene> [--frames 72] [--size 640] [--fps 30] [--gif]
+forge new <file.luau>        # template
+forge api                    # this text
+```
+Views: front, back, side (+X), otherside (-X), top, bottom, iso, isoback.
+Clay mode shows back faces in magenta (inside-out or open geometry).

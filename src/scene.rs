@@ -1,0 +1,178 @@
+//! Scene description produced by the Luau script (plain data, deserialized with serde).
+
+use serde::Deserialize;
+
+#[derive(Deserialize, Debug, Clone)]
+pub struct SceneDesc {
+    pub root: Node,
+    #[serde(default)]
+    pub materials: Vec<MatDesc>,
+}
+
+fn d_rough() -> f32 {
+    0.6
+}
+fn d_one() -> f32 {
+    1.0
+}
+fn d_add() -> String {
+    "add".into()
+}
+
+#[derive(Deserialize, Debug, Clone)]
+pub struct MatDesc {
+    pub id: f32,
+    pub name: String,
+    /// sRGB 0..1
+    pub color: [f32; 3],
+    #[serde(default)]
+    pub metal: f32,
+    #[serde(default = "d_rough")]
+    pub rough: f32,
+    /// sRGB 0..1
+    #[serde(default)]
+    pub emit: [f32; 3],
+    #[serde(default = "d_one")]
+    pub glow: f32,
+}
+
+#[derive(Deserialize, Debug, Clone)]
+pub struct Xform {
+    pub pos: [f32; 3],
+    /// Degrees, applied X then Y then Z (world axes).
+    pub rot: [f32; 3],
+    pub scale: [f32; 3],
+    /// Optional: local +Y axis is aligned to this direction (applied before `rot`).
+    #[serde(default)]
+    pub align: Option<[f32; 3]>,
+}
+
+#[derive(Deserialize, Debug, Clone)]
+pub struct Node {
+    #[serde(default)]
+    pub name: Option<String>,
+    pub t: Xform,
+    pub geo: Geo,
+    #[serde(default)]
+    pub children: Vec<Node>,
+    #[serde(default)]
+    pub mat: Option<f32>,
+    #[serde(default)]
+    pub pivot: Option<String>,
+    #[serde(default)]
+    pub flat: bool,
+}
+
+#[derive(Deserialize, Debug, Clone)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub enum Geo {
+    Group,
+    Box {
+        size: [f32; 3],
+        bevel: f32,
+        bseg: f32,
+    },
+    Cyl {
+        r1: f32,
+        r2: f32,
+        h: f32,
+        seg: f32,
+        bevel: f32,
+        bseg: f32,
+    },
+    Sphere {
+        r: f32,
+        seg: f32,
+    },
+    Capsule {
+        r: f32,
+        h: f32,
+        seg: f32,
+    },
+    Torus {
+        major: f32,
+        minor: f32,
+        seg: f32,
+        rseg: f32,
+    },
+    Lathe {
+        pts: Vec<[f32; 2]>,
+        seg: f32,
+        smooth: f32,
+        closed: bool,
+    },
+    Extrude {
+        pts: Vec<[f32; 2]>,
+        depth: f32,
+        bevel: f32,
+        bseg: f32,
+        smooth: f32,
+    },
+    Tube {
+        path: Vec<[f32; 3]>,
+        radii: Vec<f32>,
+        seg: f32,
+        caps: bool,
+        smooth: f32,
+    },
+    Plane {
+        size: [f32; 2],
+        div: f32,
+    },
+    Sculpt {
+        voxel: f32,
+        parts: Vec<SdfDesc>,
+        #[serde(default)]
+        refine: f32,
+        #[serde(default)]
+        tris: f32,
+    },
+}
+
+impl Geo {
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Geo::Group => "group",
+            Geo::Box { .. } => "box",
+            Geo::Cyl { .. } => "cyl",
+            Geo::Sphere { .. } => "sphere",
+            Geo::Capsule { .. } => "capsule",
+            Geo::Torus { .. } => "torus",
+            Geo::Lathe { .. } => "lathe",
+            Geo::Extrude { .. } => "extrude",
+            Geo::Tube { .. } => "tube",
+            Geo::Plane { .. } => "plane",
+            Geo::Sculpt { .. } => "sculpt",
+        }
+    }
+}
+
+#[derive(Deserialize, Debug, Clone)]
+pub struct SdfDesc {
+    pub shape: String,
+    #[serde(default)]
+    pub pos: [f32; 3],
+    #[serde(default)]
+    pub rot: [f32; 3],
+    #[serde(default)]
+    pub r: f32,
+    #[serde(default)]
+    pub r2: f32,
+    /// box: full size; ellipsoid: radii
+    #[serde(default)]
+    pub size: [f32; 3],
+    #[serde(default)]
+    pub a: [f32; 3],
+    #[serde(default)]
+    pub b: [f32; 3],
+    #[serde(default)]
+    pub round: f32,
+    #[serde(default = "d_add")]
+    pub op: String,
+    #[serde(default)]
+    pub blend: f32,
+    #[serde(default)]
+    pub mat: Option<f32>,
+    #[serde(default)]
+    pub mirror: Option<String>,
+}
