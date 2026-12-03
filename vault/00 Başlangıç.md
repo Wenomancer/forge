@@ -18,7 +18,9 @@
 Yalnızca terminalden, AI (Claude Code) ile sürülen kendi 3D motorumuz. Blender yok, el ile düzenleme yok:
 sahne bir `.luau` betiği, motor onu modele, glb'ye, görüntüye ve videoya çevirir.
 
-- Kaynak: `~/desktop_local/TheDream/forge` (Rust + wgpu, Metal)
+- Kaynak: `~/desktop_local/forge` (Rust + wgpu, Metal; 2026-12-04'te GitHub'dan yeniden klonlandı, eski `TheDream/forge` ve `forge-ml/` diskte yok)
+- **Ana rehber (2026-12-04'ten beri):** [[06 Ana Rehber]] (AI-native, oyuna hazır stilize asset motoru). Son durum analizi: [[07 Analiz 2026-12-04]]
+- **RAM 16 GB:** motoru `tools/guard.sh 2000 60 target/release/forge ...` ile çalıştır; ağır işleri paralel başlatma
 - İkili: `target/release/forge` — derleme: `source ~/.cargo/env && cargo build --release -j 4`
 - Sahne dili: `forge api` (hepsi orada), yeni sahne: `forge new x.luau`
 - İlk hedef: kendi oyun assetlerimiz. SaaS sonra ("önce ne yapabildiğimize bakalım").
@@ -31,5 +33,5 @@ sahne bir `.luau` betiği, motor onu modele, glb'ye, görüntüye ve videoya çe
 4. glb'yi bağımsız doğrula: `python3 -I tools/validate_glb.py out/x.glb`
 
 ## Notlar
-- [[01 Mimari]] · [[02 Kararlar]] · [[03 Yapılacaklar]] · [[04 Günlük]]
+- [[01 Mimari]] · [[02 Kararlar]] · [[03 Yapılacaklar]] · [[04 Günlük]] · [[06 Ana Rehber]] · [[07 Analiz 2026-12-04]]
 - Görseller: `Görseller/`

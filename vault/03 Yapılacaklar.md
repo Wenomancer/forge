@@ -1,5 +1,15 @@
 # Yapılacaklar
 
+## Rehber (2026-12-04): sıradaki adımlar, sahibin onayıyla
+- [ ] **1. Kaynak bütçesi + hata kodları + geçersiz girdi testleri** (öneri, onay bekliyor). Kabul: `seg = 100000` < 100 ms ve < 100 MB'ta hata; eski 29 test + yeniler geçer; örnekler ve ev byte düzeyinde aynı
+- [ ] 2. Sürümlü JSON IR v1 + ilk bina üreticisi (rehberin ev YAML'ı); destek/temas ilişkisi kontrolü (baseline evdeki ters balkon desteğini yakalamalı)
+- [ ] 3. Oyuna hazır paket: malzemeye göre birleştirme (ev 100 → 6 draw call), LOD0/1/2, collision proxy, paket dosyası (IR, thumbnail, metadata, lisans)
+- [ ] Hareket kontrolü hızı: `motion::depth_into` kaba kuvvet (sandık 14 sn) → BVH
+- [ ] Unity import testi için test projesini yeniden kur (`tools/unity/ForgeGlbTest.cs`), RAM'e dikkat ederek
+- [ ] Sabit benchmark seti (rehber §7): orta çağ evi, sandalye, masa, varil, sandık, çam, çit, taş duvar
+
+> Aşağıdaki aslan/ML maddeleri rehberin ilk kapsamı dışında: sahip yeniden açana kadar beklemede.
+
 ## Şimdi
 - [ ] Görünüş kalitesi (siluet doydu): yüz detayı (göz, burun, bıyık noktaları), yelede daha ince tutam dokusu, kürkte renk deseni (sırt koyu çizgi, bacak arkası); yüksek çözünürlükte görünüş ölçümü + sahibin gözü
 - [ ] Kürk için LOD: uzak kopyada `fur_n` düşük (oyun bütçesi); çimen/yosun örneği ile `fur`'u ikinci bir yüzeyde dene

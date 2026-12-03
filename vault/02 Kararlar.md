@@ -51,3 +51,6 @@
 - 2026-12-03 — **Siluet örtüşmesi doydu:** gerçek aslanlar birbirine ortalama %58 benziyor, bizimki %64,6. Aslanın şekli için silueti artırmaya çalışmak bırakıldı. Sıradaki kalite ölçütü görünüş: kürk, yele, yüz ve renk; DINOv2 benzerliği ve insan gözü.
 - 2026-12-03 — Varsayılanı fotoğraftan öğrenirken ayar seti ve test seti ayrı tutulur (`popfit.py` ayar setinde, `evaluate.py --set` test setinde). Test setinde ayarlanan sonuç kabul edilmez.
 - 2026-12-03 — Kürk kartları altlarındaki derinin normaliyle gölgelenir (yaygın oyun yöntemi). Kendi normalleriyle koyu benek yapıyorlardı. Kenardan görünüşte soluklaşma üçgenin kendi yönüne bakar.
+
+- 2026-12-04 — **Sahibin kararı: `AI_Native_3D_Asset_Engine.md` ana geliştirme rehberi** (`06 Ana Rehber`). İlk kapsam stilize low-poly bina, mobilya, bitki, çevre objesi; organik karakter (aslan) ilk sürümün zorunlu kapsamı değil. ML zorunlu değil, önce algoritmik çözüm. Haftalık plan yok; aşama + kabul ölçütü. Çalışan kod yeniden yazılmaz.
+- 2026-12-04 — Mac 16 GB RAM: sınırsız bir test (`sphere{ seg = 100000 }`) + arka plan ajanı makineyi kilitledi. Motor komutları `tools/guard.sh` ile (RSS + süre sınırı) çalışır, ağır işler (derleme, render, ajan) aynı anda başlatılmaz.

@@ -257,3 +257,11 @@
     - Aslan: 10.000 kart (`fur_n` ayarı), +51,6k üçgen. Khronos 0 hata / 0 uyarı (864cbb9).
     - Dış hat (sırt, kuyruk, bacak) tüylü, böğürde ince kıl dokusu; plastik görünüm büyük ölçüde gitti.
     - 256 px'lik test ölçümleri değişmedi: kürk yakın plan kalitesi, insan gözüyle değerlendirilir.
+- **2026-12-04 gece — yeniden başlangıç, rehber, aşama 0 analizi:**
+  - Repo GitHub'dan `~/desktop_local/forge`'a klonlandı (936fa8d). Sahibin `AI_Native_3D_Asset_Engine.md` rehberi `06 Ana Rehber` olarak eklendi.
+  - Ölçümler (ayrıntı `07 Analiz 2026-12-04`): derleme 1 dk / 0 uyarı, 29/29 test, 5 örnek Khronos 0 hata, determinizm byte düzeyinde.
+  - Darboğaz: sandık 14 sn, hepsi `motion::depth_into`.
+  - `sphere{ seg = 100000 }` testi sınırsız bellek istedi ve 16 GB'lık Mac'i kilitledi (yeniden başlatma). Bekçi `tools/guard.sh` yazıldı; aynı test bekçiyle 0,65 sn'de 1 GB'ta durdu.
+  - Baseline ev (`bench/baseline-2026-12-04/house.luau`): elle 120 satır, 1.196 üçgen, 0 uyarı. Ama 100 draw call ve ters balkon desteği (kontrol görmedi).
+  - Öneri: önce kaynak bütçesi + hata kodları + geçersiz girdi testleri; sahibin onayı bekleniyor.
+
