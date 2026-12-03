@@ -149,3 +149,14 @@
       - Döngü, ailenin ifade edebildiğinin ötesine geçemez.
       - Fotoğraf ile render arasında fark var.
       - Eleştirmenler 3D hatalarını kaçırabilir: geometri ve hareket kontrolleri ile sahibin son sözü kalır.
+  - **Sahibin sorusu: ücretli GPU kiralayıp daha büyük kendi modelimizi eğitsek?**
+    - Kiralık GPU fiyatları, saat başı (2026-12-01/03):
+      - H100: $3,72–4,89.
+      - A100 80GB: $0,84–3,19.
+    - **Kredi programları:**
+      - **Google for Startups Cloud:** yatırım almamış girişime $2.000. Seed–Seri A için $200 bin'e kadar. AI kolu $350 bin'e kadar, ama ürünün temelinde Gemini şartı var. Kaynaklar: cloud.google.com/startup, creditforstartups.com 2026.
+      - **NVIDIA Inception:** ücretsiz, hisse almıyor. Kredi miktarı yayınlanmıyor; "nitelikli" üyelere $100 bin'e kadar DGX Cloud kredisi (2025 genişlemesi).
+    - **Önerim:**
+      - Sıfırdan büyük model yok: darboğaz para değil, temiz veri. Ayrıca ücretsiz TRELLIS.2'yi $10 bine geçemeyiz.
+      - Para mantıklı yere gidecekse: TRELLIS.2 ince ayarı ($15–35) + melez yol. Üretici kaba bir 3D taslak çıkarır, forge ailesinin ayarlarını 3D'den 3D'ye bu taslağa uydururuz. Sonuç: düzenlenebilir, iskeletli, kontrol edilmiş asset.
+      - Önce yerel işler ($0): dört yetenek + uydurma döngüsü. Sonra ilk ücretli deney, sahibin bütçe onayıyla.
