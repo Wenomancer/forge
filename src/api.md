@@ -74,6 +74,12 @@ Soft colour: give a `paint` part a `blend` (m) and its edge fades over ±blend (
 backs, face masks, mane roots). Then the colours of the shape parts also fade over their own `blend`. Paint without
 `blend` stays crisp and keeps its own material (eyes, nose, stripes); soft paint changes colour only, roughness and
 metal come from the surface under it.
+Baked shading: `ao = 0.6` or `ao = { strength = 0.6, reach = 0.1 }` darkens creases, the undersides of manes, the
+insides of ears and the spaces between parts (ambient occlusion from the shape itself, multiplied into the vertex
+colours, so it ships in the glb and shows in any engine). `reach` (m) is how far it looks out from the surface:
+about the size of the gaps you want shaded. 0.5-0.7 for creatures.
+Many parts are cheap: a part only costs time near its own bounding box, so procedural detail (hundreds of mane
+locks, scales, rocks) made with Luau loops builds in seconds.
 
 Surface noise (`noise = 0.01` or a table): `amp` (m, how far the surface moves), `size` (m, feature size, default 4×amp),
 `kind` = `"bumps"` (lumps: skin, rock, dough), `"ridged"` (crests and cracks: rock, bark), `"strands"` (tufts pointing
@@ -140,7 +146,8 @@ return group{ name = "lion", rig,                          -- the rig sits in th
   follows up to 4 bones, weighted by how close it is to their parts and their `blend` (overlap and blend the parts
   at joints: elbows, hocks, the neck; a bigger blend = a softer bend). Exported as a glTF skin.
 - `walk{ rig, name = "walk", length = 1.2, stride = 0.35, duty = 0.62, center, offset, track, lift, roll, curl, bob,
-  body_roll, yaw, shift, blade, blade_swing, head, nod, tail = {sway, lag, bounce}, phase, fps }`: an in-place walk.
+  body_roll, yaw, shift, blade, blade_swing, head, head_bob, head_sway, nod, tail = {sway, lag, bounce}, phase, fps }`:
+  an in-place walk.
   - Paws: each is planted for `duty` of the cycle and slides back `stride` m under the body. `center` places the
     stance (0 = around the rest paw, 1 = under the shoulder/hip), `offset` moves it forward (m), `track` = the paws'
     distance from the middle. At toe-off the heel lifts `roll`° about the toe pads (35-40). In the swing the
@@ -155,7 +162,8 @@ return group{ name = "lion", rig,                          -- the rig sits in th
     towards the swinging legs, the spine bends `yaw`°, the body shifts `shift` m over the supporting side, the chest
     sinks `blade` m between the shoulder blades in the stance (the blade top stands out) and each blade swings
     `blade_swing`° with its leg. The head is steadied: `head` lowers its carriage (deg of neck bend at rest), its
-    joint follows only 30% of the withers' rise and fall, `nod` dips it 0.4 cm per degree just after each front
+    joint follows `head_bob` (0.3) of the withers' rise and fall (0.5-0.6 reads as a heavy animal's head bobbing),
+    `head_sway`° swings it towards the leading front paw (2-4), `nod` dips it 0.4 cm per degree just after each front
     footfall, and the neck bends to put it there while the head keeps one downward look (55% of `head`). Visible
     at sprite size: bob 0.02, blade 0.05, body_roll 4-5, shift 0.025 (bob is checked: under 5% of the hip height).
   - Tail: a chain. `sway`° in total, split over the bones with more towards the tip, each bone `lag` seconds behind

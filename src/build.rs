@@ -240,7 +240,7 @@ impl Ctx {
                 one(prims::tube(&p, radii, count(*seg, 3, "seg")?, *caps, count(*smooth, 0, "smooth")?))
             }
             Geo::Plane { size, div } => one(prims::plane(size[0], size[1], count(*div, 1, "div")?)),
-            Geo::Sculpt { voxel, parts, refine, tris, noise, .. } => {
+            Geo::Sculpt { voxel, parts, refine, tris, noise, ao, .. } => {
                 for (i, p) in parts.iter().enumerate() {
                     if let Some(m) = p.mat {
                         self.check_mat(m as usize, &format!("{path} part #{}", i + 1))?;
@@ -252,16 +252,30 @@ impl Ctx {
                 if let Some(n) = info.note {
                     self.notes.push(format!("{path}: {n}"));
                 }
-                if !field.has_soft_paint() {
+                let ao = ao.filter(|a| a.strength > 0.0 && a.reach > 0.0);
+                if !field.has_soft_paint() && ao.is_none() {
                     return Ok(sdf::split_by_material(&mesh, &vmat, mat).into_iter().map(|(mesh, mat)| Sub::new(mesh, mat)).collect());
                 }
-                // soft paint: colour goes into vertex colours on white copies of the materials
-                // (roughness/metal stay per triangle); hard paints keep their own plain material
+                // soft paint and baked occlusion: colour goes into vertex colours on white copies of
+                // the materials (roughness/metal stay per triangle); hard paints keep their own plain material
                 use rayon::prelude::*;
                 let colors: Vec<Vec3> = self.mats.iter().map(|m| m.color).collect();
                 let def = colors[mat];
                 let tol = info.voxel;
                 mesh.col = mesh.pos.par_iter().map(|p| field.color_at(*p, tol, &colors, def)).collect();
+                if let Some(a) = ao {
+                    let nrm = mesh.nrm.clone();
+                    let occ: Vec<f32> = mesh
+                        .pos
+                        .par_iter()
+                        .zip(nrm.par_iter())
+                        // start a little off the surface so the vertex's own patch does not count
+                        .map(|(p, n)| field.occlusion(*p + *n * tol, *n, a.reach))
+                        .collect();
+                    for (c, o) in mesh.col.iter_mut().zip(occ) {
+                        *c *= 1.0 - a.strength * (1.0 - o);
+                    }
+                }
                 let hard: Vec<bool> = mesh
                     .idx
                     .par_chunks(3)

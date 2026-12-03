@@ -165,6 +165,9 @@ pub enum Geo {
         tris: f32,
         #[serde(default)]
         noise: Option<NoiseDesc>,
+        /// Ambient occlusion baked into vertex colours: strength 0..1 and reach in metres
+        #[serde(default)]
+        ao: Option<AoDesc>,
         /// Name of the root bone of the skeleton that deforms this sculpt
         #[serde(default)]
         skin: Option<String>,
@@ -225,6 +228,12 @@ pub struct SdfDesc {
     pub bone: Option<String>,
     #[serde(default)]
     pub noise: Option<NoiseDesc>,
+}
+
+#[derive(Deserialize, Debug, Clone, Copy)]
+pub struct AoDesc {
+    pub strength: f32,
+    pub reach: f32,
 }
 
 /// Surface displacement for sculpt parts (or a whole sculpt).

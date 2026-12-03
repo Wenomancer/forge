@@ -647,7 +647,7 @@ S = {
 	end),
 }
 
-sculpt = ctor("sculpt", { voxel = true, parts = true, refine = true, tris = true, noise = true, skin = true, bone = true }, function(p)
+sculpt = ctor("sculpt", { voxel = true, parts = true, refine = true, tris = true, noise = true, ao = true, skin = true, bone = true }, function(p)
 	local parts = {}
 	local n = make_node(p, { kind = "group" }, parts)
 	if p.parts ~= nil then
@@ -666,6 +666,25 @@ sculpt = ctor("sculpt", { voxel = true, parts = true, refine = true, tris = true
 	}
 	if n.geo.noise ~= nil and n.geo.noise.kind == "strands" then
 		fail("noise kind 'strands' only works on a part (tufts grow from the part's centre)")
+	end
+	if p.ao ~= nil then
+		-- ao = 0.6 (strength) or ao = { strength = 0.6, reach = 0.12 }
+		local a = p.ao
+		if type(a) == "number" then
+			a = { strength = a }
+		end
+		if type(a) ~= "table" then
+			fail("'ao' must be a strength 0..1 or { strength =, reach = }")
+		end
+		for k in pairs(a) do
+			if k ~= "strength" and k ~= "reach" then
+				fail("ao: unknown key '" .. tostring(k) .. "' (strength, reach)")
+			end
+		end
+		n.geo.ao = { strength = num(a.strength, 0.6, "ao.strength", 0), reach = num(a.reach, 0.1, "ao.reach", 0.001) }
+		if n.geo.ao.strength > 1 then
+			fail("ao.strength must be 0..1")
+		end
 	end
 	if p.skin ~= nil then
 		if type(p.skin) ~= "string" then
@@ -1276,7 +1295,8 @@ end
 -- `body_roll`° towards the swinging legs, bends `yaw`° and shifts `shift` m over the supporting side; the chest
 -- sinks `blade` m between the shoulder blades while the stance blade holds the shoulder up (so its top stands out
 -- above the back), and each blade swings `blade_swing`° with its leg. `head` lowers the head (deg), `nod` dips it
--- after each front footfall, the tail swings with increasing lag towards the tip. Numbers per leg can be
+-- after each front footfall, `head_bob` = the share of the withers' rise and fall the head follows (0.3: steady),
+-- `head_sway`° swings it to the side of the leading front paw, the tail swings with increasing lag towards the tip. Numbers per leg can be
 -- { front =, hind = }. `phase` = touch-down time of each paw (fraction of the cycle); the default is a lateral-sequence
 -- walk. The clip's `speed` is the ground speed the game should move the animal at.
 function walk(p)
@@ -1285,7 +1305,7 @@ function walk(p)
 	end
 	local ok, res = pcall(function()
 		local KEYS = { "rig", "name", "length", "stride", "lift", "duty", "bob", "nod", "phase", "fps", "center", "roll", "curl",
-			"track", "body_roll", "yaw", "shift", "blade", "blade_swing", "head", "tail", "offset" }
+			"track", "body_roll", "yaw", "shift", "blade", "blade_swing", "head", "head_bob", "head_sway", "tail", "offset" }
 		local allowed = {}
 		for _, k in ipairs(KEYS) do
 			allowed[k] = true
@@ -1335,6 +1355,8 @@ function walk(p)
 		local bswing = num(p.blade_swing, 10, "blade_swing")
 		local headlow = num(p.head, 0, "head")
 		local nod = num(p.nod, 4, "nod")
+		local hfollow = num(p.head_bob, 0.3, "head_bob", 0)
+		local hsway = num(p.head_sway, 0, "head_sway")
 		local tp = p.tail or {}
 		if type(tp) ~= "table" then
 			fail("tail must be { sway =, lag =, bounce = }")
@@ -1600,8 +1622,9 @@ function walk(p)
 			local beat = 0.5 + 0.5 * math.cos(2 * TWO_PI * cyc(t, phase.front_L + 0.06))
 			local nw = vadd(b.cp, mv(b.Rc, vsub(info.N, info.C)))
 			local hv = vsub(info.HD, info.N)
-			local want = info.N[2] + mv(rotx(math.rad(headlow)), hv)[2] + 0.3 * (nw[2] - info.N[2]) - 0.004 * nod * beat
-			local nyaw = math.deg(b.yaw_h) * 0.7
+			local want = info.N[2] + mv(rotx(math.rad(headlow)), hv)[2] + hfollow * (nw[2] - info.N[2]) - 0.004 * nod * beat
+			-- the head swings a little to the side of the leading front paw
+			local nyaw = math.deg(b.yaw_h) * 0.7 + hsway * math.sin(TWO_PI * cyc(t, phase.front_L + 0.25))
 			local lo_a, hi_a = -40, 85
 			for _ = 1, 24 do
 				local mid = (lo_a + hi_a) / 2

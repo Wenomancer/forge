@@ -216,6 +216,9 @@ pub struct Part {
     mirror: Option<usize>,
     pub bmin: Vec3,
     pub bmax: Vec3,
+    /// bounds of the unmirrored part (noise included), for skipping far parts in `eval`
+    obmin: Vec3,
+    obmax: Vec3,
     /// skin bone of this part and of its mirror image
     pub bone: Option<String>,
     pub bone_mirror: Option<String>,
@@ -342,6 +345,24 @@ impl Shape {
 }
 
 impl Part {
+    /// Distance from `p` to the part's bounding box: a lower bound of `dist` outside the box. Inside it the
+    /// part's distance can be negative, so there is no bound (-inf: never skipped).
+    #[inline]
+    fn lower_bound(&self, p: Vec3) -> f32 {
+        let one = |q: Vec3| {
+            let o = (self.obmin - q).max(q - self.obmax);
+            if o.max_element() <= 0.0 { f32::NEG_INFINITY } else { o.max(Vec3::ZERO).length() }
+        };
+        match self.mirror {
+            Some(ax) => {
+                let mut m = p;
+                m[ax] = -m[ax];
+                one(p).min(one(m))
+            }
+            None => one(p),
+        }
+    }
+
     #[inline]
     pub fn dist_one(&self, p: Vec3) -> f32 {
         let l = self.inv_rot * (p - self.pos);
@@ -457,6 +478,7 @@ impl Field {
                 bmin -= Vec3::splat(n.amp);
                 bmax += Vec3::splat(n.amp);
             }
+            let (obmin, obmax) = (bmin, bmax);
             if let Some(ax) = mirror {
                 let (mut mn, mut mx) = (bmin, bmax);
                 mn[ax] = -bmax[ax];
@@ -475,6 +497,8 @@ impl Field {
                 mirror,
                 bmin,
                 bmax,
+                obmin,
+                obmax,
                 bone: d.bone.clone(),
                 // the mirror image of `leg_L` is `leg_R`; names without a side keep the same bone
                 bone_mirror: match (mirror, d.bone.as_deref()) {
@@ -508,6 +532,9 @@ impl Field {
         let mut d = 1e9f32;
         for part in &self.parts {
             d = match part.op {
+                // a part whose bounding box is farther than the blend cannot change the value
+                Op::Add if part.lower_bound(p) > d + part.k + 1e-4 => d,
+                Op::Sub if part.lower_bound(p) > part.k - d + 1e-4 => d,
                 Op::Add => smin(d, part.dist(p), part.k),
                 Op::Sub => smax(d, -part.dist(p), part.k),
                 Op::Inter => smax(d, part.dist(p), part.k),
@@ -519,6 +546,24 @@ impl Field {
             Some(n) => n.apply(d, p),
             None => d,
         }
+    }
+
+    /// Ambient occlusion at a surface point with normal `n` (1 = open, 0 = fully enclosed), from
+    /// the field itself: samples along the normal that are closer to other surfaces than to `p`
+    /// darken it (the classic SDF occlusion estimate). `reach` is the farthest sample in metres.
+    pub fn occlusion(&self, p: Vec3, n: Vec3, reach: f32) -> f32 {
+        const STEPS: usize = 6;
+        let mut occ = 0.0f32;
+        let mut wsum = 0.0f32;
+        let mut w = 1.0f32;
+        for i in 1..=STEPS {
+            let h = reach * i as f32 / STEPS as f32;
+            let d = self.eval(p + n * h).max(0.0);
+            occ += w * ((h - d) / h).clamp(0.0, 1.0);
+            wsum += w;
+            w *= 0.75;
+        }
+        (1.0 - occ / wsum).clamp(0.0, 1.0)
     }
 
     pub fn grad(&self, p: Vec3, h: f32) -> Vec3 {
@@ -1186,5 +1231,76 @@ mod tests {
         }
         let f = Field::from_desc(&[desc("box")], None).unwrap();
         assert!((f.eval(Vec3::new(1.0, 0.0, 0.0)) - 0.5).abs() < 1e-5);
+    }
+
+    /// Skipping parts whose bounding box is out of reach must not change the field: exactly for shapes with
+    /// exact distances, and near the surface for all (the ellipsoid distance is an estimate that can dip below
+    /// its box distance far away, which never moves the surface).
+    #[test]
+    fn far_part_skipping_matches_full_evaluation() {
+        far_part_check(&["sphere", "box", "capsule", "cone"], 1e9);
+        far_part_check(&["sphere", "ellipsoid", "box", "capsule", "cone"], 0.08);
+    }
+
+    fn far_part_check(shapes: &[&str], near: f32) {
+        let mut parts = Vec::new();
+        let mut seed = 7u32;
+        let mut rnd = || {
+            seed = seed.wrapping_mul(1103515245).wrapping_add(12345);
+            (seed >> 8) as f32 / (1u32 << 24) as f32
+        };
+        for i in 0..40 {
+            let shape = shapes[i % shapes.len()];
+            let mut d = desc(shape);
+            d.pos = [rnd() * 2.0 - 1.0, rnd() * 2.0 - 1.0, rnd() * 2.0 - 1.0];
+            d.rot = [rnd() * 90.0, rnd() * 90.0, 0.0];
+            d.r = 0.05 + rnd() * 0.2;
+            d.r2 = 0.03 + rnd() * 0.1;
+            d.size = [0.1 + rnd() * 0.3, 0.1 + rnd() * 0.3, 0.1 + rnd() * 0.3];
+            d.blend = rnd() * 0.15;
+            if i % 7 == 3 {
+                d.op = "sub".into();
+            }
+            if i % 4 == 1 {
+                d.mirror = Some("x".into());
+            }
+            parts.push(d);
+        }
+        let f = Field::from_desc(&parts, None).unwrap();
+        let full = |p: Vec3| {
+            let mut d = 1e9f32;
+            for part in &f.parts {
+                d = match part.op {
+                    Op::Add => smin(d, part.dist(p), part.k),
+                    Op::Sub => smax(d, -part.dist(p), part.k),
+                    _ => d,
+                };
+            }
+            d
+        };
+        for _ in 0..20000 {
+            let p = Vec3::new(rnd() * 3.0 - 1.5, rnd() * 3.0 - 1.5, rnd() * 3.0 - 1.5);
+            let (a, b) = (f.eval(p), full(p));
+            if b.abs() < near {
+                assert!((a - b).abs() < 1e-4, "at {p}: skipped {a} vs full {b}");
+            } else {
+                assert_eq!(a < 0.0, b < 0.0, "at {p}: skipped {a} vs full {b}");
+            }
+        }
+    }
+
+    #[test]
+    fn occlusion_is_dark_in_a_crease_and_open_on_a_ball() {
+        let mut a = desc("sphere");
+        a.pos = [-0.45, 0.0, 0.0];
+        let mut b = desc("sphere");
+        b.pos = [0.45, 0.0, 0.0];
+        let f = Field::from_desc(&[a, b], None).unwrap();
+        let open = f.occlusion(Vec3::new(-0.95, 0.0, 0.0), Vec3::new(-1.0, 0.0, 0.0), 0.2);
+        // in the crease where the two balls meet, looking up
+        let y = (0.5f32 * 0.5 - 0.45 * 0.45).sqrt();
+        let crease = f.occlusion(Vec3::new(0.0, y, 0.0), Vec3::new(0.0, 1.0, 0.0), 0.2);
+        assert!(open > 0.95, "open {open}");
+        assert!(crease < open - 0.05, "crease {crease} open {open}");
     }
 }
