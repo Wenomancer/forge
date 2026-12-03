@@ -8,6 +8,8 @@ pub struct Mesh {
     pub nrm: Vec<Vec3>,
     /// Either empty (no UVs) or the same length as `pos`.
     pub uv: Vec<Vec2>,
+    /// Vertex colours (linear RGB, multiplied with the material colour): empty or the length of `pos`.
+    pub col: Vec<Vec3>,
     pub idx: Vec<u32>,
 }
 
@@ -35,6 +37,10 @@ impl Mesh {
 
     pub fn has_uv(&self) -> bool {
         !self.uv.is_empty() && self.uv.len() == self.pos.len()
+    }
+
+    pub fn has_col(&self) -> bool {
+        !self.col.is_empty() && self.col.len() == self.pos.len()
     }
 
     pub fn translate(&mut self, d: Vec3) {
@@ -91,6 +97,11 @@ impl Mesh {
         } else if self.pos.is_empty() && !o_uv {
             self.uv.clear();
         }
+        if self.has_col() && o.has_col() {
+            self.col.extend_from_slice(&o.col);
+        } else {
+            self.col.clear();
+        }
         self.pos.extend_from_slice(&o.pos);
         self.nrm.extend_from_slice(&o.nrm);
         self.idx.extend(o.idx.iter().map(|i| i + base));
@@ -132,8 +143,8 @@ impl Mesh {
         }
         // compact
         let mut newi = vec![u32::MAX; self.pos.len()];
-        let (mut pos, mut nrm, mut uv) = (Vec::new(), Vec::new(), Vec::new());
-        let (hn, hu) = (self.nrm.len() == self.pos.len(), self.has_uv());
+        let (mut pos, mut nrm, mut uv, mut col) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        let (hn, hu, hc) = (self.nrm.len() == self.pos.len(), self.has_uv(), self.has_col());
         for i in idx.iter_mut() {
             let o = *i as usize;
             if newi[o] == u32::MAX {
@@ -145,12 +156,16 @@ impl Mesh {
                 if hu {
                     uv.push(self.uv[o]);
                 }
+                if hc {
+                    col.push(self.col[o]);
+                }
             }
             *i = newi[o];
         }
         self.pos = pos;
         self.nrm = nrm;
         self.uv = uv;
+        self.col = col;
         self.idx = idx;
     }
 
@@ -167,6 +182,9 @@ impl Mesh {
             let vb = m.vert(b, n, uv(ib));
             let vc = m.vert(c, n, uv(ic));
             m.tri(va, vb, vc);
+            if self.has_col() {
+                m.col.extend([self.col[ia], self.col[ib], self.col[ic]]);
+            }
         }
         if !has_uv {
             m.uv.clear();

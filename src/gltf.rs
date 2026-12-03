@@ -71,6 +71,11 @@ pub fn write_glb(b: &Built, path: &Path) -> Result<()> {
                 let vu = bin.view(&f32_bytes(&uv), 34962);
                 attrs["TEXCOORD_0"] = json!(bin.accessor(vu, 5126, m.uv.len(), "VEC2", None));
             }
+            if m.has_col() {
+                let col: Vec<f32> = m.col.iter().flat_map(|v| v.clamp(glam::Vec3::ZERO, glam::Vec3::ONE).to_array()).collect();
+                let vc = bin.view(&f32_bytes(&col), 34962);
+                attrs["COLOR_0"] = json!(bin.accessor(vc, 5126, m.col.len(), "VEC3", None));
+            }
             let ai = if m.pos.len() < 65536 {
                 let ib: Vec<u8> = m.idx.iter().flat_map(|&i| (i as u16).to_le_bytes()).collect();
                 let vi = bin.view(&ib, 34963);

@@ -282,7 +282,7 @@ impl Renderer {
                     v.push(Vtx {
                         pos: m.pos[i].to_array(),
                         nrm: m.nrm[i].to_array(),
-                        col: mt.color.to_array(),
+                        col: if m.has_col() { (mt.color * m.col[i]).to_array() } else { mt.color.to_array() },
                         mr: [mt.metal, mt.rough],
                         emis,
                         bary: bary[k],

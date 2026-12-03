@@ -62,18 +62,19 @@ return group{ name = "lion",
 		S.cone{ a = { 0, 0.55, -1.13 }, b = { 0, 0.43, -1.30 }, r = 0.036, r2 = 0.032, blend = 0.03 },
 		S.ellipsoid{ at = { 0, 0.41, -1.38 }, r = { 0.06, 0.06, 0.11 }, rot = { 25, 0, 0 }, blend = 0.03, mat = mane,
 			noise = { amp = 0.03, size = 0.04, kind = "strands", seed = 7 } },
-		-- colour: darker back, light belly, lighter mane around the face, face mask, then details
-		S.ellipsoid{ at = { 0, 1.12, -0.12 }, r = { 0.2, 0.14, 0.62 }, op = "paint", mat = fur_dark,
+		-- colour: soft (blend) for big areas: darker back, light belly, lighter mane around the face, face mask;
+		-- hard (no blend) for small crisp details: ears, nose, eyes
+		S.ellipsoid{ at = { 0, 1.12, -0.12 }, r = { 0.2, 0.14, 0.62 }, op = "paint", blend = 0.08, mat = fur_dark,
 			noise = { amp = 0.03, size = 0.1, seed = 12 } },
-		S.ellipsoid{ at = { 0, 0.44, -0.02 }, r = { 0.22, 0.13, 0.52 }, op = "paint", mat = belly,
+		S.ellipsoid{ at = { 0, 0.44, -0.02 }, r = { 0.22, 0.13, 0.52 }, op = "paint", blend = 0.07, mat = belly,
 			noise = { amp = 0.02, size = 0.08, seed = 13 } },
-		S.ellipsoid{ at = { 0, 1.2, 0.96 }, r = { 0.33, 0.36, 0.2 }, op = "paint", mat = mane_in,
+		S.ellipsoid{ at = { 0, 1.2, 0.96 }, r = { 0.33, 0.36, 0.2 }, op = "paint", blend = 0.07, mat = mane_in,
 			noise = { amp = 0.05, size = 0.08, seed = 14 } },
-		S.ellipsoid{ at = { 0, 1.22, 1.02 }, r = { 0.23, 0.22, 0.17 }, op = "paint", mat = fur,
+		S.ellipsoid{ at = { 0, 1.22, 1.02 }, r = { 0.23, 0.22, 0.17 }, op = "paint", blend = 0.03, mat = fur,
 			noise = { amp = 0.025, size = 0.05, seed = 11 } },
 		S.ellipsoid{ at = { 0.155, 1.44, 0.945 }, r = { 0.08, 0.08, 0.02 }, rot = { -15, 0, -20 }, op = "paint", mirror = "x", mat = dark }, -- ear backs
-		S.ellipsoid{ at = { 0.06, 1.11, 1.22 }, r = { 0.07, 0.05, 0.06 }, op = "paint", mirror = "x", mat = muzzle }, -- whisker pads
-		S.ellipsoid{ at = { 0, 1.03, 1.13 }, r = { 0.085, 0.05, 0.08 }, op = "paint", mat = muzzle },   -- chin
+		S.ellipsoid{ at = { 0.06, 1.11, 1.22 }, r = { 0.07, 0.05, 0.06 }, op = "paint", blend = 0.015, mirror = "x", mat = muzzle }, -- whisker pads
+		S.ellipsoid{ at = { 0, 1.03, 1.13 }, r = { 0.085, 0.05, 0.08 }, op = "paint", blend = 0.015, mat = muzzle },   -- chin
 		S.ellipsoid{ at = { 0, 1.215, 1.25 }, r = { 0.066, 0.042, 0.04 }, op = "paint", mat = nose },
 		S.ellipsoid{ at = { 0, 1.195, 1.265 }, r = { 0.035, 0.012, 0.03 }, op = "paint", mat = dark },  -- nostrils
 		S.ellipsoid{ at = { 0.085, 1.28, 1.115 }, r = { 0.043, 0.026, 0.04 }, rot = { 0, 0, -12 }, op = "paint", mirror = "x", mat = dark }, -- eye rims

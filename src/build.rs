@@ -144,6 +144,19 @@ impl Ctx {
         if *c == 1 { base.to_string() } else { format!("{base}_{}", *c) }
     }
 
+    /// A copy of material `m` with a white base colour, for meshes that carry vertex colours.
+    fn white_variant(&mut self, m: usize) -> usize {
+        let name = format!("{}_vc", self.mats[m].name);
+        if let Some(i) = self.mats.iter().position(|x| x.name == name) {
+            return i;
+        }
+        let mut v = self.mats[m].clone();
+        v.name = name;
+        v.color = Vec3::ONE;
+        self.mats.push(v);
+        self.mats.len() - 1
+    }
+
     fn check_mat(&self, m: usize, path: &str) -> Result<usize> {
         if m >= self.mats.len() {
             bail!("{path}: material id {m} does not exist");
@@ -197,14 +210,36 @@ impl Ctx {
                 }
                 let field = sdf::Field::from_desc(parts, noise.as_ref()).with_context(|| path.to_string())?;
                 let refine = if *refine > 0.0 { refine.round() as usize } else { 3 };
-                let (mesh, vmat, info) = sdf::mesh_field(&field, *voxel, refine, count(*tris, 0, "tris")?)?;
+                let (mut mesh, vmat, info) = sdf::mesh_field(&field, *voxel, refine, count(*tris, 0, "tris")?)?;
                 if let Some(n) = info.note {
                     self.notes.push(format!("{path}: {n}"));
                 }
-                sdf::split_by_material(&mesh, &vmat, mat)
-                    .into_iter()
-                    .map(|(mesh, mat)| Sub { mesh, mat })
-                    .collect()
+                if !field.has_soft_paint() {
+                    return Ok(sdf::split_by_material(&mesh, &vmat, mat).into_iter().map(|(mesh, mat)| Sub { mesh, mat }).collect());
+                }
+                // soft paint: colour goes into vertex colours on white copies of the materials
+                // (roughness/metal stay per triangle); hard paints keep their own plain material
+                use rayon::prelude::*;
+                let colors: Vec<Vec3> = self.mats.iter().map(|m| m.color).collect();
+                let def = colors[mat];
+                let tol = info.voxel;
+                mesh.col = mesh.pos.par_iter().map(|p| field.color_at(*p, tol, &colors, def)).collect();
+                let hard: Vec<bool> = mesh
+                    .idx
+                    .par_chunks(3)
+                    .map(|t| field.hard_paint_at((mesh.pos[t[0] as usize] + mesh.pos[t[1] as usize] + mesh.pos[t[2] as usize]) / 3.0).is_some())
+                    .collect();
+                let mut subs = Vec::new();
+                for (mut m, k, is_hard) in sdf::split_by_key(&mesh, &vmat, Some(&hard), mat) {
+                    if is_hard {
+                        m.col.clear();
+                        subs.push(Sub { mesh: m, mat: k });
+                    } else {
+                        let vc = self.white_variant(k);
+                        subs.push(Sub { mesh: m, mat: vc });
+                    }
+                }
+                subs
             }
         })
     }

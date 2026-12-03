@@ -500,12 +500,75 @@ impl Field {
     /// otherwise the additive part that is most "inside" at p (smallest signed distance) wins.
     /// `None` means the sculpt's own material.
     pub fn mat_at(&self, p: Vec3, tol: f32) -> Option<usize> {
-        // paint volumes win (the last one listed on top)
-        for part in self.parts.iter().rev() {
-            if part.op == Op::Paint && part.dist(p) < 0.0 {
-                return part.mat;
+        // hard paint volumes win (the last one listed on top); soft ones (blend > 0) only tint
+        // vertex colours, see `color_at`
+        if let Some(m) = self.hard_paint_at(p) {
+            return Some(m);
+        }
+        self.base_mat_at(p, tol)
+    }
+
+    /// The material of the last hard paint part (no blend) that covers `p`.
+    pub fn hard_paint_at(&self, p: Vec3) -> Option<usize> {
+        self.parts.iter().rev().find(|part| part.op == Op::Paint && part.k <= 0.0 && part.dist(p) < 0.0).and_then(|part| part.mat)
+    }
+
+    pub fn has_soft_paint(&self) -> bool {
+        self.parts.iter().any(|p| p.op == Op::Paint && p.k > 0.0)
+    }
+
+    /// Vertex colour (linear RGB): the surface material under all paint, then every soft paint
+    /// in list order, fading over ±blend around its edge.
+    pub fn color_at(&self, p: Vec3, tol: f32, colors: &[Vec3], default: Vec3) -> Vec3 {
+        let mut c = self.base_color_at(p, tol, colors, default);
+        for part in &self.parts {
+            if part.op == Op::Paint && part.k > 0.0 {
+                let d = part.dist(p);
+                if d < part.k {
+                    let x = ((part.k - d) / (2.0 * part.k)).clamp(0.0, 1.0);
+                    let a = x * x * (3.0 - 2.0 * x);
+                    if let Some(m) = part.mat {
+                        c = c.lerp(colors[m], a);
+                    }
+                }
             }
         }
+        c
+    }
+
+    /// Colour from shape parts, blended like the shape: next to the nearest add part, other add
+    /// parts fade in over the smaller of the two blend radii. Cuts with a material win.
+    fn base_color_at(&self, p: Vec3, tol: f32, colors: &[Vec3], default: Vec3) -> Vec3 {
+        for part in self.parts.iter().rev() {
+            if part.op == Op::Sub || part.op == Op::Inter {
+                if let Some(m) = part.mat {
+                    if part.dist(p).abs() < tol {
+                        return colors[m];
+                    }
+                }
+            }
+        }
+        let adds: Vec<(f32, f32, Vec3)> = self
+            .parts
+            .iter()
+            .filter(|q| q.op == Op::Add)
+            .map(|q| (q.dist(p), q.k, q.mat.map_or(default, |m| colors[m])))
+            .collect();
+        let Some(&(dmin, kmin, cmin)) = adds.iter().min_by(|a, b| a.0.total_cmp(&b.0)) else { return default };
+        let (mut sum, mut wsum) = (cmin, 1.0f32);
+        for &(d, k, c) in &adds {
+            let ke = k.min(kmin);
+            if ke > 0.0 && d > dmin && d - dmin < ke {
+                let w = (1.0 - (d - dmin) / ke).powi(2);
+                sum += c * w;
+                wsum += w;
+            }
+        }
+        sum / wsum
+    }
+
+    /// The material from shape parts only (cuts with a material, else the nearest add part).
+    pub fn base_mat_at(&self, p: Vec3, tol: f32) -> Option<usize> {
         for part in self.parts.iter().rev() {
             if part.op == Op::Sub || part.op == Op::Inter {
                 if let Some(m) = part.mat {
@@ -777,7 +840,7 @@ pub fn mesh_field(field: &Field, voxel: f32, refine: usize, target_tris: usize) 
         });
     };
     project(&mut pos, refine, vox * 1.5);
-    let mut m = Mesh { pos, nrm: Vec::new(), uv: Vec::new(), idx: Vec::with_capacity(quads.len() * 6) };
+    let mut m = Mesh { pos, idx: Vec::with_capacity(quads.len() * 6), ..Default::default() };
     for q in quads {
         let [a, b, c, d] = q;
         let (pa, pb, pc, pd) = (m.pos[a as usize], m.pos[b as usize], m.pos[c as usize], m.pos[d as usize]);
@@ -933,14 +996,20 @@ fn split_material_boundaries(m: &mut Mesh, vmat: &[Option<usize>], project: impl
 
 /// Split a mesh with per-triangle materials into one mesh per material.
 pub fn split_by_material(m: &Mesh, tmat: &[Option<usize>], default: usize) -> Vec<(Mesh, usize)> {
+    split_by_key(m, tmat, None, default).into_iter().map(|(m, k, _)| (m, k)).collect()
+}
+
+/// One mesh per (material, flag) pair; vertex colours are carried along.
+pub fn split_by_key(m: &Mesh, tmat: &[Option<usize>], flag: Option<&[bool]>, default: usize) -> Vec<(Mesh, usize, bool)> {
     use std::collections::HashMap;
-    let mut out: Vec<(Mesh, usize)> = Vec::new();
-    let mut slot: HashMap<usize, usize> = HashMap::new();
+    let mut out: Vec<(Mesh, usize, bool)> = Vec::new();
+    let mut slot: HashMap<(usize, bool), usize> = HashMap::new();
     let mut remap: Vec<HashMap<u32, u32>> = Vec::new();
+    let hc = m.has_col();
     for (ti, t) in m.idx.chunks_exact(3).enumerate() {
-        let mat = tmat[ti].unwrap_or(default);
-        let s = *slot.entry(mat).or_insert_with(|| {
-            out.push((Mesh::default(), mat));
+        let key = (tmat[ti].unwrap_or(default), flag.is_some_and(|f| f[ti]));
+        let s = *slot.entry(key).or_insert_with(|| {
+            out.push((Mesh::default(), key.0, key.1));
             remap.push(HashMap::new());
             out.len() - 1
         });
@@ -950,6 +1019,9 @@ pub fn split_by_material(m: &Mesh, tmat: &[Option<usize>], default: usize) -> Ve
             tri[k] = *map.entry(i).or_insert_with(|| {
                 mesh.pos.push(m.pos[i as usize]);
                 mesh.nrm.push(m.nrm[i as usize]);
+                if hc {
+                    mesh.col.push(m.col[i as usize]);
+                }
                 (mesh.pos.len() - 1) as u32
             });
         }
@@ -989,6 +1061,29 @@ mod tests {
             }
         }
         (edges.values().filter(|&&c| c == 1).count(), edges.values().filter(|&&c| c > 2).count())
+    }
+
+    #[test]
+    fn soft_paint_fades_over_its_blend() {
+        let mut body = desc("sphere");
+        body.r = 1.0;
+        body.mat = Some(0.0);
+        let mut patch = desc("sphere");
+        patch.op = "paint".into();
+        patch.pos = [1.0, 0.0, 0.0];
+        patch.r = 0.5;
+        patch.blend = 0.1;
+        patch.mat = Some(1.0);
+        let f = Field::from_desc(&[body, patch], None).unwrap();
+        let cols = [Vec3::ZERO, Vec3::ONE];
+        assert!(f.has_soft_paint());
+        // inside the patch by more than blend, outside by more than blend, and on its edge
+        assert!((f.color_at(Vec3::new(0.95, 0.0, 0.0), 0.01, &cols, Vec3::ZERO).x - 1.0).abs() < 1e-4);
+        assert!(f.color_at(Vec3::new(0.0, 1.0, 0.0), 0.01, &cols, Vec3::ZERO).x < 1e-4);
+        let edge = f.color_at(Vec3::new(0.5, 0.0, 0.0), 0.01, &cols, Vec3::ZERO).x;
+        assert!((edge - 0.5).abs() < 0.05, "{edge}");
+        // soft paint does not claim triangles
+        assert_eq!(f.mat_at(Vec3::new(0.95, 0.0, 0.0), 0.01), Some(0));
     }
 
     #[test]

@@ -96,6 +96,7 @@ fn project(m: &mut Mesh, mode: UvMode, scale: f32) {
         ((th + PI) % (2.0 * PI)) * radius / scale
     };
     let has_n = m.nrm.len() == m.pos.len();
+    let has_c = m.has_col();
     let mut out = Mesh::default();
     let mut map: HashMap<(u32, u32), u32> = HashMap::new();
     for t in m.idx.chunks_exact(3) {
@@ -140,6 +141,9 @@ fn project(m: &mut Mesh, mode: UvMode, scale: f32) {
                 out.pos.push(m.pos[src as usize]);
                 out.nrm.push(if has_n { m.nrm[src as usize] } else { fn_ });
                 out.uv.push(uv[k]);
+                if has_c {
+                    out.col.push(m.col[src as usize]);
+                }
                 (out.pos.len() - 1) as u32
             });
         }

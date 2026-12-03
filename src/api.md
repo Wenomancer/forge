@@ -70,6 +70,10 @@ Parts apply in order; the first must be `add`. `voxel` sets detail (smaller = fi
 `tris` (0 = off) reduces the mesh to about that many triangles (quadric decimation, surface re-projected,
 colour borders kept): use 3000-15000 for game assets. `refine` (3) = surface projection steps.
 Per-part colours: `paint` parts first, then a `sub` part with `mat` paints its cut, then the nearest `add` part.
+Soft colour: give a `paint` part a `blend` (m) and its edge fades over ±blend (vertex colours; good for bellies,
+backs, face masks, mane roots). Then the colours of the shape parts also fade over their own `blend`. Paint without
+`blend` stays crisp and keeps its own material (eyes, nose, stripes); soft paint changes colour only, roughness and
+metal come from the surface under it.
 
 Surface noise (`noise = 0.01` or a table): `amp` (m, how far the surface moves), `size` (m, feature size, default 4×amp),
 `kind` = `"bumps"` (lumps: skin, rock, dough), `"ridged"` (crests and cracks: rock, bark), `"strands"` (tufts pointing

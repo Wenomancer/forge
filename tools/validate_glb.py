@@ -51,6 +51,12 @@ def main(path):
                     break
             if "TEXCOORD_0" in p["attributes"] and doc["accessors"][p["attributes"]["TEXCOORD_0"]]["count"] != pa["count"]:
                 errs.append(f"mesh {mi} prim {pi}: uv count mismatch")
+            if "COLOR_0" in p["attributes"]:
+                ca = doc["accessors"][p["attributes"]["COLOR_0"]]
+                if ca["count"] != pa["count"] or ca["type"] not in ("VEC3", "VEC4"):
+                    errs.append(f"mesh {mi} prim {pi}: COLOR_0 count/type mismatch")
+                elif ca["componentType"] == 5126 and any(not (0.0 <= c <= 1.0) for c in read(p["attributes"]["COLOR_0"])):
+                    errs.append(f"mesh {mi} prim {pi}: COLOR_0 outside 0..1")
             idx = read(p["indices"])
             if len(idx) % 3:
                 errs.append(f"mesh {mi} prim {pi}: index count not a multiple of 3")
