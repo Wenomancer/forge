@@ -35,6 +35,11 @@ local lamp  = mat{ color = "#ffe9b0", emit = "#ffd27a", glow = 3 }
 ```
 Color names: white black grey gray darkgrey red darkred green darkgreen blue navy yellow orange brown tan
 wood darkwood gold silver iron steel copper bronze stone sand skin fur leaf grass water pink purple cyan cream bone.
+Textured, alpha-cut materials (for cards, below): `mat{ color = "#c48b42", tex = { kind = "hair", strands = 110,
+width = 0.018, wave = 0.012, short = 0.5, clump = 0.35, vary = 0.4, seed = 5 } }`. The texture is generated (256×512,
+strands from the root at the top to the tip at the bottom, light grey tinted by `color`); `alpha` (default 0.5) is the
+cutoff below which it is a hole, `double` (default true with `tex`) shows both sides. glb: baseColorTexture,
+alphaMode MASK, doubleSided.
 
 ## Primitives (all centred on their origin unless `pivot` says otherwise)
 | constructor | parameters (defaults) |
@@ -88,6 +93,15 @@ out from the part's centre: mane, fur collar, hair, bushes; part noise only), `o
 - `S.noise{ amp, size, kind, octaves, seed }` as a list entry displaces everything listed before it; cuts after it stay
   clean (e.g. ridged noise, then a flat bottom cut).
 - Keep `size` ≥ 3 voxels; very steep noise (amp close to size) makes folds.
+
+Cards (hair, fur tufts, leaves): thin textured ribbons that a sculpt carries, `sculpt{ ..., cards = { card{...}, ... } }`.
+`card{ pts = { root, ..., tip }, w = { root width, tip width } | w, face = {x,y,z}, mat = hair, shade = 0.5,
+tint = {r,g,b} | k, mirror = "x" }`: the ribbon runs through `pts` (2+ points; 3-4 give a droop), turns about its
+length to face `face` (point it outwards from the surface under the root), u across, v from root to tip. `shade`
+darkens the root (depth), `tint` multiplies the colour per card (one material, many shades: no seams between
+colour patches). Each card follows the bone under its root. Cards are open: the closed-surface checks skip them
+(`check` counts them as `card_tris`). Lay them like shingles over a smaller sculpted volume of a darker colour, so
+gaps read as depth; strand noise on big volumes reads as clay. Lists of cards can be nested.
 
 ## Helpers
 - `mirror(node, "x")` → `{node, mirroredCopy}` (put it in a group). `leg_L` becomes `leg_R`.

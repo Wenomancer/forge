@@ -18,6 +18,8 @@ struct Vtx {
     bary: [f32; 3],
     kind: f32,
     uv: [f32; 2],
+    /// texture layer (-1: none) and alpha cutoff
+    tl: [f32; 2],
 }
 
 #[repr(C)]
@@ -48,11 +50,15 @@ pub struct Renderer {
     bgl: wgpu::BindGroupLayout,
     bgl_shadow: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
+    tex_sampler: wgpu::Sampler,
     pub adapter_name: String,
 }
 
 pub struct SceneGpu {
     vbuf: wgpu::Buffer,
+    /// the scene's textures as one array (a 1x1 blank layer when there are none)
+    _tex: wgpu::Texture,
+    tex_view: wgpu::TextureView,
     n_obj: u32,
     n_total: u32,
     pub bmin: Vec3,
@@ -94,6 +100,39 @@ fn ortho_proj(l: f32, r: f32, b: f32, t: f32, near: f32, far: f32) -> Mat4 {
 
 fn persp_proj(fov_y: f32, aspect: f32, near: f32, far: f32) -> Mat4 {
     glam::camera::rh::proj::directx::perspective(fov_y, aspect, near, far)
+}
+
+fn tex_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
+    wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::FRAGMENT,
+        ty: wgpu::BindingType::Texture {
+            sample_type: wgpu::TextureSampleType::Float { filterable: true },
+            view_dimension: wgpu::TextureViewDimension::D2Array,
+            multisampled: false,
+        },
+        count: None,
+    }
+}
+
+fn smp_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
+    wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::FRAGMENT,
+        ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+        count: None,
+    }
+}
+
+/// Mip levels of a w x h texture as `tex::mips` makes them (down to 1 pixel on the short side).
+fn mip_count(w: u32, h: u32) -> u32 {
+    let (mut w, mut h, mut n) = (w, h, 1);
+    while w > 1 && h > 1 {
+        w /= 2;
+        h /= 2;
+        n += 1;
+    }
+    n
 }
 
 fn srgb_to_lin(c: f32) -> f32 {
@@ -176,18 +215,20 @@ impl Renderer {
                     ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison),
                     count: None,
                 },
+                tex_entry(3),
+                smp_entry(4),
             ],
         });
         let bgl_shadow = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("shadow bgl"),
-            entries: &[ubo_entry],
+            entries: &[ubo_entry, tex_entry(3), smp_entry(4)],
         });
         let vlayout = wgpu::VertexBufferLayout {
             array_stride: std::mem::size_of::<Vtx>() as u64,
             step_mode: wgpu::VertexStepMode::Vertex,
             attributes: &wgpu::vertex_attr_array![
                 0 => Float32x3, 1 => Float32x3, 2 => Float32x3, 3 => Float32x2,
-                4 => Float32x3, 5 => Float32x3, 6 => Float32, 7 => Float32x2
+                4 => Float32x3, 5 => Float32x3, 6 => Float32, 7 => Float32x2, 8 => Float32x2
             ],
         };
         let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -249,7 +290,13 @@ impl Renderer {
                 bias: wgpu::DepthBiasState { constant: 2, slope_scale: 2.5, clamp: 0.0 },
             }),
             multisample: wgpu::MultisampleState::default(),
-            fragment: None,
+            // alpha-cut cards cast shadows only where they are not holes
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("fs_shadow"),
+                compilation_options: Default::default(),
+                targets: &[],
+            }),
             multiview_mask: None,
             cache: None,
         });
@@ -260,7 +307,54 @@ impl Renderer {
             compare: Some(wgpu::CompareFunction::LessEqual),
             ..Default::default()
         });
-        Ok(Renderer { device, queue, pipe, pipe_shadow, bgl, bgl_shadow, sampler, adapter_name })
+        let tex_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("texture sampler"),
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Linear,
+            anisotropy_clamp: 8,
+            ..Default::default()
+        });
+        Ok(Renderer { device, queue, pipe, pipe_shadow, bgl, bgl_shadow, sampler, tex_sampler, adapter_name })
+    }
+
+    /// All of a scene's textures as one 2D array with coverage-keeping mips.
+    fn textures(&self, b: &Built) -> (wgpu::Texture, wgpu::TextureView) {
+        let (w, h, layers, levels) = match b.textures.first() {
+            Some(t) => (t.w, t.h, b.textures.len() as u32, mip_count(t.w, t.h)),
+            None => (1, 1, 1, 1),
+        };
+        let tex = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("scene textures"),
+            size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: layers },
+            mip_level_count: levels,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: COLOR_FMT,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let write = |level: u32, layer: u32, lw: u32, lh: u32, px: &[u8]| {
+            self.queue.write_texture(
+                wgpu::TexelCopyTextureInfo { texture: &tex, mip_level: level, origin: wgpu::Origin3d { x: 0, y: 0, z: layer }, aspect: wgpu::TextureAspect::All },
+                px,
+                wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(4 * lw), rows_per_image: Some(lh) },
+                wgpu::Extent3d { width: lw, height: lh, depth_or_array_layers: 1 },
+            );
+        };
+        if b.textures.is_empty() {
+            write(0, 0, 1, 1, &[255, 255, 255, 255]);
+        }
+        for (k, t) in b.textures.iter().enumerate() {
+            write(0, k as u32, t.w, t.h, &t.rgba);
+            for (li, (lw, lh, px)) in crate::tex::mips(&t.rgba, t.w, t.h, t.cut).into_iter().enumerate() {
+                if (li as u32 + 1) < levels {
+                    write(li as u32 + 1, k as u32, lw, lh, &px);
+                }
+            }
+        }
+        let view = tex.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() });
+        (tex, view)
     }
 
     pub fn upload(&self, b: &Built) -> SceneGpu {
@@ -288,6 +382,10 @@ impl Renderer {
                         bary: bary[k],
                         kind: 0.0,
                         uv: if m.has_uv() { m.uv[i].to_array() } else { [-1e4, -1e4] },
+                        tl: match mt.tex {
+                            Some(k) if m.has_uv() => [k as f32, mt.cut.unwrap_or(0.5)],
+                            _ => [-1.0, 0.0],
+                        },
                     });
                 }
             }
@@ -315,6 +413,7 @@ impl Renderer {
                 bary: [1.0, 1.0, 1.0],
                 kind: 1.0,
                 uv: [0.0, 0.0],
+                tl: [-1.0, 0.0],
             });
         }
         let vbuf = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -331,7 +430,8 @@ impl Renderer {
         } else {
             10.0
         };
-        SceneGpu { vbuf, n_obj, n_total: v.len() as u32, bmin, bmax, ground_y, grid_minor }
+        let (_tex, tex_view) = self.textures(b);
+        SceneGpu { vbuf, _tex, tex_view, n_obj, n_total: v.len() as u32, bmin, bmax, ground_y, grid_minor }
     }
 
     pub fn render(&self, sc: &SceneGpu, cam: &Camera, w: u32, h: u32, o: &Opts) -> Result<RgbaImage> {
@@ -413,7 +513,11 @@ impl Renderer {
         let bg_shadow = dev.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("bg shadow"),
             layout: &self.bgl_shadow,
-            entries: &[wgpu::BindGroupEntry { binding: 0, resource: ubo.as_entire_binding() }],
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: ubo.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(&sc.tex_view) },
+                wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::Sampler(&self.tex_sampler) },
+            ],
         });
         let bg_main = dev.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("bg main"),
@@ -422,6 +526,8 @@ impl Renderer {
                 wgpu::BindGroupEntry { binding: 0, resource: ubo.as_entire_binding() },
                 wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&shadow_view) },
                 wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(&self.sampler) },
+                wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(&sc.tex_view) },
+                wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::Sampler(&self.tex_sampler) },
             ],
         });
         let mut enc = dev.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("frame") });

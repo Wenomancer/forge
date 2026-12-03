@@ -89,6 +89,72 @@ pub struct MatDesc {
     pub emit: [f32; 3],
     #[serde(default = "d_one")]
     pub glow: f32,
+    /// A procedural texture multiplied into the base colour (its alpha cuts the surface with `alpha`)
+    #[serde(default)]
+    pub tex: Option<TexDesc>,
+    /// Alpha cutoff: texels below it are holes (glTF alphaMode MASK)
+    #[serde(default)]
+    pub alpha: Option<f32>,
+    /// Both sides of each triangle are seen (cards, leaves)
+    #[serde(default)]
+    pub double: bool,
+}
+
+/// A procedural texture. `hair`: strands from the top edge (v = 0, root) down to their tips, on transparency.
+#[derive(Deserialize, Serialize, Debug, Clone, PartialEq)]
+pub struct TexDesc {
+    pub kind: String,
+    #[serde(default)]
+    pub seed: f32,
+    /// strands across the card
+    #[serde(default = "d_strands")]
+    pub strands: f32,
+    /// strand width at the root, as a fraction of the card width
+    #[serde(default = "d_strand_w")]
+    pub width: f32,
+    /// sideways waviness, as a fraction of the card width
+    #[serde(default)]
+    pub wave: f32,
+    /// shortest strand, as a fraction of the card length (the longest reaches the tip)
+    #[serde(default = "d_short")]
+    pub short: f32,
+    /// strands draw together towards the tip: 0 straight, 1 meet in the middle
+    #[serde(default)]
+    pub clump: f32,
+    /// brightness spread between strands, 0..1
+    #[serde(default = "d_vary")]
+    pub vary: f32,
+}
+
+fn d_strands() -> f32 {
+    90.0
+}
+fn d_strand_w() -> f32 {
+    0.02
+}
+fn d_short() -> f32 {
+    0.55
+}
+fn d_vary() -> f32 {
+    0.35
+}
+
+/// A card: a ribbon along a polyline, facing `face`, textured by its material (hair, leaves).
+#[derive(Deserialize, Debug, Clone)]
+pub struct CardDesc {
+    pub pts: Vec<[f32; 3]>,
+    /// width at the root and at the tip
+    pub w: [f32; 2],
+    /// the direction the card's front faces (it turns about its own length to face it as well as it can)
+    pub face: [f32; 3],
+    #[serde(default)]
+    pub mat: Option<f32>,
+    /// colour at the root relative to the tip (darker roots read as depth), 0..1
+    #[serde(default = "d_one")]
+    pub shade: f32,
+    /// colour multiplier of this card (linear), on top of its material's colour
+    #[serde(default)]
+    pub tint: Option<[f32; 3]>,
 }
 
 #[derive(Deserialize, Debug, Clone)]
@@ -204,6 +270,9 @@ pub enum Geo {
         /// Bone for parts without their own `bone`
         #[serde(default)]
         bone: Option<String>,
+        /// Cards (hair, fur tufts) carried by the sculpt: skinned like the surface under their roots
+        #[serde(default)]
+        cards: Vec<CardDesc>,
     },
 }
 

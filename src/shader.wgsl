@@ -16,6 +16,8 @@ struct U {
 @group(0) @binding(0) var<uniform> u: U;
 @group(0) @binding(1) var shadow_tex: texture_depth_2d;
 @group(0) @binding(2) var shadow_smp: sampler_comparison;
+@group(0) @binding(3) var card_tex: texture_2d_array<f32>;
+@group(0) @binding(4) var card_smp: sampler;
 
 struct VIn {
     @location(0) pos: vec3<f32>,
@@ -26,6 +28,7 @@ struct VIn {
     @location(5) bary: vec3<f32>,
     @location(6) kind: f32,
     @location(7) uv: vec2<f32>,
+    @location(8) tl: vec2<f32>,   // texture layer (-1 none), alpha cutoff
 };
 
 struct VOut {
@@ -38,6 +41,12 @@ struct VOut {
     @location(5) bary: vec3<f32>,
     @location(6) kind: f32,
     @location(7) uv: vec2<f32>,
+    @location(8) @interpolate(flat) tl: vec2<f32>,
+};
+
+struct FOut {
+    @location(0) color: vec4<f32>,
+    @builtin(sample_mask) mask: u32,
 };
 
 @vertex
@@ -52,12 +61,34 @@ fn vs_main(v: VIn) -> VOut {
     o.bary = v.bary;
     o.kind = v.kind;
     o.uv = v.uv;
+    o.tl = v.tl;
     return o;
 }
 
+struct SOut {
+    @builtin(position) clip: vec4<f32>,
+    @location(0) uv: vec2<f32>,
+    @location(1) @interpolate(flat) tl: vec2<f32>,
+};
+
 @vertex
-fn vs_shadow(v: VIn) -> @builtin(position) vec4<f32> {
-    return u.light_vp * vec4<f32>(v.pos, 1.0);
+fn vs_shadow(v: VIn) -> SOut {
+    var o: SOut;
+    o.clip = u.light_vp * vec4<f32>(v.pos, 1.0);
+    o.uv = v.uv;
+    o.tl = v.tl;
+    return o;
+}
+
+// the shadow map has the light's own sampling rate: sample the finest level, cut at the material's cutoff
+@fragment
+fn fs_shadow(i: SOut) {
+    if (i.tl.x >= 0.0) {
+        let a = textureSampleLevel(card_tex, card_smp, i.uv, i32(i.tl.x), 0.0).a;
+        if (a < i.tl.y) {
+            discard;
+        }
+    }
 }
 
 const PI: f32 = 3.14159265;
@@ -136,8 +167,10 @@ fn grid_line(c: vec2<f32>, fw: vec2<f32>) -> f32 {
 }
 
 @fragment
-fn fs_main(i: VOut, @builtin(front_facing) ff: bool) -> @location(0) vec4<f32> {
-    // derivative-based terms first (must be in uniform control flow)
+fn fs_main(i: VOut, @builtin(front_facing) ff: bool) -> FOut {
+    // derivative-based terms and implicit-lod sampling first (must be in uniform control flow)
+    let tc = textureSample(card_tex, card_smp, i.uv, max(i32(i.tl.x), 0));
+    let fa = fwidth(tc.a);
     let fb = fwidth(i.bary);
     let a3 = smoothstep(vec3<f32>(0.0), fb * 1.2, i.bary);
     let edge = 1.0 - min(min(a3.x, a3.y), a3.z);
@@ -154,13 +187,30 @@ fn fs_main(i: VOut, @builtin(front_facing) ff: bool) -> @location(0) vec4<f32> {
     }
     let l = normalize(u.key_dir.xyz);
 
+    // cards: alpha sharpened to about one pixel of falloff, turned into MSAA coverage (alpha to coverage
+    // without changing the colour's alpha), rotated per pixel so overlapping cards fill different samples
+    var mask = 0xffffffffu;
+    if (i.tl.x >= 0.0) {
+        // a card seen edge-on is a sliver of streaks: thin it out as it turns away
+        let edge_on = smoothstep(0.06, 0.3, abs(dot(normalize(i.nrm), v)));
+        let a = clamp((tc.a - i.tl.y) / max(fa, 1e-4) + 0.5, 0.0, 1.0) * edge_on;
+        let n = u32(round(a * 4.0));
+        if (n == 0u) {
+            discard;
+        }
+        let m = (1u << n) - 1u;
+        let px = vec2<u32>(i.clip.xy);
+        let r = (px.x * 3u + px.y * 5u) % 4u;
+        mask = ((m << r) | (m >> (4u - r))) & 15u;
+    }
+
     if (i.kind > 0.5) {
         // ground
         let sh = shadow_at(i.wpos, vec3<f32>(0.0, 1.0, 0.0));
         if (u.bg.w <= 0.0) {
             // transparent background: keep only the shadow, as black with alpha
             let fade = 1.0 - smoothstep(0.55, 1.0, length(i.wpos.xz - u.p2.xz) / u.p1.w);
-            return vec4<f32>(0.0, 0.0, 0.0, (1.0 - sh) * (-u.bg.w) * fade);
+            return FOut(vec4<f32>(0.0, 0.0, 0.0, (1.0 - sh) * (-u.bg.w) * fade), mask);
         }
         var g = vec3<f32>(0.42, 0.43, 0.45);
         if (u.p2.w > 0.5) {
@@ -171,7 +221,7 @@ fn fs_main(i: VOut, @builtin(front_facing) ff: bool) -> @location(0) vec4<f32> {
         var c = aces(lit * u.p1.x);
         let d = length(i.wpos.xz - u.p2.xz) / u.p1.w;
         c = mix(c, u.bg.rgb, smoothstep(0.55, 1.0, d));
-        return vec4<f32>(c, 1.0);
+        return FOut(vec4<f32>(c, 1.0), mask);
     }
 
     var n = normalize(i.nrm);
@@ -182,9 +232,12 @@ fn fs_main(i: VOut, @builtin(front_facing) ff: bool) -> @location(0) vec4<f32> {
     if (mode > 1.5 && mode < 2.5) {
         var c = n * 0.5 + 0.5;
         c = mix(c, vec3<f32>(0.02), edge * 0.85 * u.p0.y);
-        return vec4<f32>(c * c, 1.0);
+        return FOut(vec4<f32>(c * c, 1.0), mask);
     }
     var base = i.col;
+    if (i.tl.x >= 0.0) {
+        base = base * tc.rgb;
+    }
     var metal = i.mr.x;
     var rough = i.mr.y;
     var emis = i.emis;
@@ -214,6 +267,10 @@ fn fs_main(i: VOut, @builtin(front_facing) ff: bool) -> @location(0) vec4<f32> {
     var c = light(n, v, l, vec3<f32>(1.0, 0.96, 0.90) * u.key_dir.w, base, metal, rough) * sh;
     c += light(n, v, normalize(vec3<f32>(-0.8, 0.35, 0.45)), vec3<f32>(0.55, 0.62, 0.78) * 0.9, base, metal, rough);
     c += light(n, v, normalize(vec3<f32>(-0.2, 0.55, -1.0)), vec3<f32>(1.0) * 1.1, base, metal, rough);
+    if (i.tl.x >= 0.0) {
+        // cards (hair, leaves) are thin: light from behind shines through
+        c += base * max(dot(-n, l), 0.0) * 0.35 * u.key_dir.w * sh;
+    }
     let f0 = mix(vec3<f32>(0.04), base, metal);
     c += base * (1.0 - metal) * env(n, 1.0) * 0.30;
     c += env(reflect(-v, n), rough) * env_brdf(f0, rough, nv) * 0.55;
@@ -224,5 +281,5 @@ fn fs_main(i: VOut, @builtin(front_facing) ff: bool) -> @location(0) vec4<f32> {
     c += emis;
     var o = aces(c * u.p1.x);
     o = mix(o, vec3<f32>(0.03), edge * 0.8 * u.p0.y);
-    return vec4<f32>(o, 1.0);
+    return FOut(vec4<f32>(o, 1.0), mask);
 }

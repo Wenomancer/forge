@@ -1,6 +1,7 @@
 //! forge: a small, AI-driven 3D modelling / rendering tool used only from the terminal.
 
 mod build;
+mod cards;
 mod check;
 mod decimate;
 mod gltf;
@@ -13,6 +14,7 @@ mod scene;
 mod script;
 mod sdf;
 mod sheet;
+mod tex;
 mod uv;
 
 use anyhow::{Context, Result, anyhow, bail};

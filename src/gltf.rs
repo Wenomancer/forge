@@ -217,6 +217,25 @@ pub fn write_glb(b: &Built, path: &Path) -> Result<()> {
         }
     }
     let mut uses_strength = false;
+    // textures used by the exported materials: PNG in the binary chunk, one sampler for all
+    let mut tex_map: Vec<Option<usize>> = vec![None; b.textures.len()];
+    let mut images: Vec<Value> = Vec::new();
+    let mut textures: Vec<Value> = Vec::new();
+    for &mi in &used_mats {
+        if let Some(t) = b.mats[mi].tex
+            && tex_map[t].is_none()
+        {
+            let tx = &b.textures[t];
+            let mut png = Vec::new();
+            image::RgbaImage::from_raw(tx.w, tx.h, tx.rgba.clone())
+                .ok_or_else(|| anyhow::anyhow!("texture '{}' has the wrong size", tx.name))?
+                .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)?;
+            let v = bin.plain_view(&png);
+            images.push(json!({"name": tx.name, "bufferView": v, "mimeType": "image/png"}));
+            textures.push(json!({"sampler": 0, "source": images.len() - 1}));
+            tex_map[t] = Some(textures.len() - 1);
+        }
+    }
     let materials: Vec<Value> = used_mats
         .iter()
         .map(|&mi| &b.mats[mi])
@@ -229,6 +248,16 @@ pub fn write_glb(b: &Built, path: &Path) -> Result<()> {
                     "roughnessFactor": m.rough
                 }
             });
+            if let Some(t) = m.tex.and_then(|t| tex_map[t]) {
+                v["pbrMetallicRoughness"]["baseColorTexture"] = json!({"index": t});
+            }
+            if let Some(c) = m.cut {
+                v["alphaMode"] = json!("MASK");
+                v["alphaCutoff"] = json!(c);
+            }
+            if m.double {
+                v["doubleSided"] = json!(true);
+            }
             if m.emit.max_element() > 0.0 {
                 v["emissiveFactor"] = json!(m.emit.min(glam::Vec3::ONE).to_array());
                 if (m.glow - 1.0).abs() > 1e-4 {
@@ -254,6 +283,12 @@ pub fn write_glb(b: &Built, path: &Path) -> Result<()> {
     });
     if !materials.is_empty() {
         doc["materials"] = json!(materials);
+    }
+    if !textures.is_empty() {
+        doc["images"] = json!(images);
+        doc["textures"] = json!(textures);
+        // linear filtering with trilinear mips, clamped (cards must not wrap their root onto the tip)
+        doc["samplers"] = json!([{"magFilter": 9729, "minFilter": 9987, "wrapS": 33071, "wrapT": 33071}]);
     }
     if !meshes.is_empty() {
         doc["meshes"] = json!(meshes);

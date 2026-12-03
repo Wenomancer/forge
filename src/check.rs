@@ -22,6 +22,9 @@ pub struct Report {
     pub min: [f32; 3],
     pub max: [f32; 3],
     pub tris: usize,
+    /// of `tris`: triangles in cards (open ribbons: hair, leaves), not part of the closed-surface checks
+    #[serde(skip_serializing_if = "is_zero")]
+    pub card_tris: usize,
     pub verts: usize,
     pub parts: usize,
     pub materials: Vec<String>,
@@ -55,12 +58,18 @@ impl Dsu {
     }
 }
 
+fn is_zero(n: &usize) -> bool {
+    *n == 0
+}
+
 pub fn check(b: &Built) -> Report {
     let mut warnings = Vec::new();
     let mut part_list = Vec::new();
     let mut boxes: Vec<(Vec3, Vec3)> = Vec::new();
     let (mut tris, mut verts) = (0usize, 0usize);
-    let world = b.world_meshes();
+    // topology is checked on closed surfaces; cards (open ribbons) are counted apart
+    let world = b.world_surfaces();
+    let card_tris: usize = b.parts.iter().flat_map(|p| &p.subs).filter(|s| s.card).map(|s| s.mesh.tri_count()).sum();
     // per-part aggregation in world space
     let mut per_part: HashMap<usize, Vec<&crate::mesh::Mesh>> = HashMap::new();
     for (m, _, pi) in &world {
@@ -198,7 +207,8 @@ pub fn check(b: &Built) -> Report {
         size_m: r3(size),
         min: r3(lo),
         max: r3(hi),
-        tris,
+        tris: tris + card_tris,
+        card_tris,
         verts,
         parts: b.parts.len(),
         materials,

@@ -49,7 +49,7 @@ struct PartGeo {
 fn part_geo(b: &Built, pi: usize) -> PartGeo {
     let mut tris = Vec::new();
     let mut verts = Vec::new();
-    for s in &b.parts[pi].subs {
+    for s in b.parts[pi].subs.iter().filter(|s| !s.card) {
         let m = &s.mesh;
         for t in m.idx.chunks_exact(3) {
             tris.push([m.pos[t[0] as usize], m.pos[t[1] as usize], m.pos[t[2] as usize]]);
@@ -88,7 +88,7 @@ fn world_of(b: &Built, i: usize, g: &PartGeo, pose: &[Mat4]) -> Option<World> {
     }
     let mut tris = Vec::new();
     let mut verts = Vec::new();
-    for s in &b.parts[i].subs {
+    for s in b.parts[i].subs.iter().filter(|s| !s.card) {
         let m = b.sub_world(i, s, pose);
         for t in m.idx.chunks_exact(3) {
             tris.push([m.pos[t[0] as usize], m.pos[t[1] as usize], m.pos[t[2] as usize]]);
@@ -241,7 +241,7 @@ fn skin_crossing(b: &Built, pose: &[Mat4], bone_a: usize, bone_b: usize, cap_a: 
         let mut tris = Vec::new();
         let mut owner = Vec::new(); // dominant joint of each triangle's first vertex
         let mut pts: Vec<(Vec3, usize)> = Vec::new(); // (nudged point, its joint)
-        for s in &part.subs {
+        for s in part.subs.iter().filter(|s| !s.card) {
             let m = b.sub_world(pi, s, pose);
             for t in m.idx.chunks_exact(3) {
                 tris.push([m.pos[t[0] as usize], m.pos[t[1] as usize], m.pos[t[2] as usize]]);
@@ -682,7 +682,7 @@ pub fn check_clip(b: &Built, ci: usize) -> MotionReport {
             for (pi, part) in b.parts.iter().enumerate() {
                 let Some(sk) = &part.skin else { continue };
                 let Some(j) = sk.joints.iter().position(|&x| x == bn.node.id) else { continue };
-                for s in &part.subs {
+                for s in part.subs.iter().filter(|s| !s.card) {
                     let m = b.sub_world(pi, s, &rest);
                     for (v, (jj, ww)) in s.joints.iter().zip(&s.weights).enumerate() {
                         if jj[0] as usize == j && ww[0] > 0.5 {

@@ -156,7 +156,37 @@ end
 
 -- ------------------------------------------------------------ materials
 
-local MAT_KEYS = { color = true, metal = true, rough = true, emit = true, glow = true, name = true }
+local MAT_KEYS = { color = true, metal = true, rough = true, emit = true, glow = true, name = true, tex = true, alpha = true, double = true }
+local TEX_KEYS = { kind = true, seed = true, strands = true, width = true, wave = true, short = true, clump = true, vary = true }
+
+-- tex = { kind = "hair", seed =, strands =, width =, wave =, short =, clump =, vary = }
+local function tex_desc(t)
+	if type(t) ~= "table" then
+		fail("'tex' must be a table, e.g. tex = { kind = 'hair', strands = 90 }")
+	end
+	for k in pairs(t) do
+		if not TEX_KEYS[k] then
+			fail("tex: unknown key '" .. tostring(k) .. "' (kind, seed, strands, width, wave, short, clump, vary)")
+		end
+	end
+	if t.kind ~= "hair" then
+		fail("tex.kind must be 'hair'")
+	end
+	local d = {
+		kind = t.kind,
+		seed = num(t.seed, 0, "tex.seed"),
+		strands = num(t.strands, 90, "tex.strands", 1),
+		width = num(t.width, 0.02, "tex.width", 0.001),
+		wave = num(t.wave, 0, "tex.wave", 0),
+		short = num(t.short, 0.55, "tex.short", 0.05),
+		clump = num(t.clump, 0, "tex.clump", 0),
+		vary = num(t.vary, 0.35, "tex.vary", 0),
+	}
+	if d.short > 1 or d.clump > 1 or d.vary > 1 then
+		fail("tex.short, tex.clump and tex.vary are 0..1")
+	end
+	return d
+end
 
 function mat(p)
 	if type(p) == "string" then
@@ -168,7 +198,7 @@ function mat(p)
 	local ok, res = pcall(function()
 		for k in pairs(p) do
 			if not MAT_KEYS[k] then
-				fail("unknown parameter '" .. tostring(k) .. "' (allowed: color, metal, rough, emit, glow, name)")
+				fail("unknown parameter '" .. tostring(k) .. "' (allowed: color, metal, rough, emit, glow, name, tex, alpha, double)")
 			end
 		end
 		local id = #MATS
@@ -181,6 +211,25 @@ function mat(p)
 			emit = (p.emit ~= nil) and color(p.emit, "emit") or { 0, 0, 0 },
 			glow = num(p.glow, 1, "glow", 0),
 		}
+		if p.tex ~= nil then
+			m.tex = tex_desc(p.tex)
+		end
+		if p.alpha ~= nil then
+			m.alpha = num(p.alpha, 0.5, "alpha", 0)
+			if m.alpha > 1 then
+				fail("'alpha' (the cutoff below which the texture is a hole) must be 0..1")
+			end
+		elseif p.tex ~= nil then
+			m.alpha = 0.5
+		end
+		if p.double ~= nil then
+			if type(p.double) ~= "boolean" then
+				fail("'double' must be true or false")
+			end
+			m.double = p.double
+		elseif p.tex ~= nil then
+			m.double = true
+		end
 		if type(m.name) ~= "string" then
 			fail("'name' must be a string")
 		end
@@ -647,7 +696,92 @@ S = {
 	end),
 }
 
-sculpt = ctor("sculpt", { voxel = true, parts = true, refine = true, tris = true, noise = true, ao = true, skin = true, bone = true }, function(p)
+-- card{ pts = { {x,y,z}, ... }, w = { root, tip } | w, face = {x,y,z}, mat =, shade =, mirror = "x" }: a textured ribbon
+-- (a lock of hair, a tuft, a leaf) for a sculpt's cards = { ... }
+local CARD_KEYS = { pts = true, w = true, face = true, mat = true, shade = true, mirror = true, tint = true }
+function card(p)
+	if type(p) ~= "table" then
+		error("card: expected a table, e.g. card{ pts = { {0, 1, 0}, {0, 0.8, -0.1} }, w = { 0.06, 0.02 }, face = {0, 0, 1} }", 2)
+	end
+	local ok, res = pcall(function()
+		for k in pairs(p) do
+			if not CARD_KEYS[k] then
+				fail("unknown parameter '" .. tostring(k) .. "' (allowed: pts, w, face, mat, shade, tint, mirror)")
+			end
+		end
+		if type(p.pts) ~= "table" or #p.pts < 2 then
+			fail("'pts' must list at least 2 points")
+		end
+		local pts = {}
+		for i, q in ipairs(p.pts) do
+			pts[i] = v3(q, nil, "pts[" .. i .. "]")
+		end
+		local w = p.w
+		if type(w) == "number" then
+			w = { w, w }
+		end
+		if type(w) ~= "table" or #w ~= 2 then
+			fail("'w' must be a width or { root width, tip width }")
+		end
+		local c = {
+			__card = true,
+			pts = pts,
+			w = { num(w[1], nil, "w[1]", 0), num(w[2], nil, "w[2]", 0) },
+			face = v3(p.face, nil, "face"),
+			mat = matref(p.mat),
+			shade = num(p.shade, 1, "shade", 0),
+		}
+		if c.shade > 1 then
+			fail("'shade' (root colour relative to the tip) must be 0..1")
+		end
+		if p.tint ~= nil then
+			if type(p.tint) == "number" then
+				c.tint = { p.tint, p.tint, p.tint }
+			else
+				c.tint = v3(p.tint, nil, "tint")
+			end
+			for i = 1, 3 do
+				if c.tint[i] < 0 or c.tint[i] > 4 then
+					fail("'tint' (colour multiplier) must be 0..4")
+				end
+			end
+		end
+		if p.mirror ~= nil and p.mirror ~= "x" then
+			fail("'mirror' must be 'x'")
+		end
+		c.mirror = p.mirror
+		return c
+	end)
+	if not ok then
+		error("card: " .. tostring(res), 2)
+	end
+	return res
+end
+
+local function collect_cards(list, out)
+	if type(list) ~= "table" then
+		fail("'cards' must be a list of card{ ... }")
+	end
+	for _, c in ipairs(list) do
+		if type(c) == "table" and c.__card then
+			local plain = { pts = c.pts, w = c.w, face = c.face, mat = c.mat, shade = c.shade, tint = c.tint }
+			table.insert(out, plain)
+			if c.mirror == "x" then
+				local mp = {}
+				for i, q in ipairs(c.pts) do
+					mp[i] = { -q[1], q[2], q[3] }
+				end
+				table.insert(out, { pts = mp, w = c.w, face = { -c.face[1], c.face[2], c.face[3] }, mat = c.mat, shade = c.shade, tint = c.tint })
+			end
+		elseif type(c) == "table" then
+			collect_cards(c, out)
+		else
+			fail("'cards' must hold card{ ... } (or lists of them)")
+		end
+	end
+end
+
+sculpt = ctor("sculpt", { voxel = true, parts = true, refine = true, tris = true, noise = true, ao = true, skin = true, bone = true, cards = true }, function(p)
 	local parts = {}
 	local n = make_node(p, { kind = "group" }, parts)
 	if p.parts ~= nil then
@@ -697,6 +831,13 @@ sculpt = ctor("sculpt", { voxel = true, parts = true, refine = true, tris = true
 			fail("'bone' (default bone for parts without one) needs skin = '<root bone>'")
 		end
 		n.geo.bone = p.bone
+	end
+	if p.cards ~= nil then
+		local cs = {}
+		collect_cards(p.cards, cs)
+		if #cs > 0 then
+			n.geo.cards = cs
+		end
 	end
 	return n
 end)

@@ -8,11 +8,15 @@ local P = params{
 	height = { 1.0, 0.85, 1.15, "whole animal height (y)" },
 	length = { 1.0, 0.85, 1.2, "whole animal length (z)" },
 	head = { 1.2, 1.0, 1.45, "head size" },
-	head_pitch = { 7, -5, 20, "head pitch in degrees, + = nose down" },
-	head_low = { 0, 0, 0.25, "head carried lower, in metres (neck slopes down)" },
+	head_pitch = { 7, -5, 30, "head pitch in degrees, + = nose down" },
+	head_low = { 0, 0, 0.35, "head carried lower, in metres (neck slopes down)" },
+	muzzle = { 1.0, 0.8, 1.15, "muzzle length in front of the eyes" },
+	ruff = { 0, -0.08, 0.08, "how far forward the mane frames the face, in metres (+ = towards the eyes)" },
+	leg = { 1.0, 0.85, 1.3, "leg thickness" },
+	depth = { 1.0, 0.88, 1.2, "body depth: chest and belly lower" },
 	mane = { 1.0, 0.5, 1.4, "mane volume (root ring radius, lock thickness)" },
 	mane_len = { 1.0, 0.6, 1.5, "mane lock length" },
-	fur_light = { 1.0, 0.75, 1.25, "coat lightness" },
+	fur_light = { 1.0, 0.7, 1.4, "coat lightness" },
 	fur_red = { 0.5, 0, 1, "coat hue: 0 pale grey-tan, 1 red-gold" },
 	mane_dark = { 0.5, 0, 1, "mane colour: 0 golden, 1 black" },
 	belly_light = { 0.6, 0, 1, "lighter belly, chest and inner legs: 0 none" },
@@ -45,6 +49,19 @@ local tear     = mat{ name = "tear", color = "#5c3f27", rough = 0.8 }
 local mane_g   = mat{ name = "mane_gold", color = mane_c("#c48b42"), rough = 0.9 }
 local mane_m   = mat{ name = "mane_mid", color = mane_c("#74401b"), rough = 0.9 }
 local mane_d   = mat{ name = "mane_dark", color = mane_c("#3f2313"), rough = 0.9 }
+-- the mane's hair: cards with a strand texture (light grey strands, tinted by the colour; roots darker)
+local HAIR = { kind = "hair", strands = 110, width = 0.018, wave = 0.012, short = 0.5, clump = 0.35, vary = 0.4, seed = 5 }
+local function lift(c, k) return clamp1({ c[1] * k, c[2] * k, c[3] * k }) end
+local HAIR_G, HAIR_M, HAIR_D = lift(mane_c("#c48b42"), 1.15), lift(mane_c("#74401b"), 1.2), lift(mane_c("#3f2313"), 1.25)
+local hair     = mat{ name = "hair", color = HAIR_G, rough = 0.8, tex = HAIR }
+-- one hair material; each card's colour runs from golden (x = 0) through mid brown to dark (x = 1) as a tint
+local function hair_tint(x)
+	x = math.max(0, math.min(1, x))
+	local c = x < 0.5 and mix(HAIR_G, HAIR_M, x * 2) or mix(HAIR_M, HAIR_D, x * 2 - 1)
+	local t = {}
+	for i = 1, 3 do t[i] = (c[i] / math.max(HAIR_G[i], 1e-3)) ^ 2.2 end
+	return t
+end
 local nose     = mat{ name = "nose", color = "#8f4d3f", rough = 0.6 }
 local tuft     = mat{ name = "tuft", color = "#241710", rough = 0.9 }
 local dark     = mat{ name = "dark", color = "#1d1411", rough = 0.4 }
@@ -101,56 +118,6 @@ local function lock(out, root, dir, len, r0, bone, m, droop, curl, melt)
 	end
 end
 
-local locks = {}
-do
-	-- the mane wraps an axis from behind the cheeks (u = 0) to behind the withers (u = 1); phi = 0 on top,
-	-- pi / 2 on the left side, pi under the throat (the right side is the mirror image). Locks root just
-	-- under the surface of the mane volume and sweep back and down along it, overlapping like shingles, in three
-	-- clump sizes; their tips flick outwards so the lower edge breaks into uneven tufts.
-	local A0, A1 = { 0, 1.12 - P.head_low, 0.72 }, { 0, 1.0, 0.28 }
-	local t = norm(add(A1, mul(A0, -1)))
-	local up = norm(add({ 0, 1, 0 }, mul(t, -t[2])))
-	local rings = { 0, 0.16, 0.33, 0.5, 0.67, 0.84 }
-	for ri, u in ipairs(rings) do
-		local c = lerp(A0, A1, u)
-		local per = 8
-		for k = 0, per - 1 do
-			local phi = (k + 0.25 + (ri % 2) * 0.5 + (rnd() - 0.5) * 0.3) / per * math.pi
-			local cp, sp = math.cos(phi), math.sin(phi)
-			local radial = add(mul(up, cp), { sp, 0, 0 })
-			local below = math.max(0, -cp)
-			-- base radius: a low crown (no beehive), a deep ruff under the throat and over the chest
-			local R = (0.21 + 0.05 * math.sin(math.pi * u) + 0.1 * below - 0.025 * math.max(0, cp)) * P.mane
-			local root = add(c, mul(radial, R * (0.94 + 0.08 * rnd())))
-			-- the face ring fans out round the face; behind it the locks sweep back and down over the mane
-			local out = u == 0 and 0.8 or 0.3
-			local dir = add(add(mul(t, u == 0 and 0.45 or 1.0), mul(radial, out)), { (rnd() - 0.5) * 0.2, -0.2 - 0.4 * below, 0 })
-			-- three clump sizes: a few big ones carry the shape, small ones break the edge
-			local size = rnd()
-			local cls = size < 0.35 and 1.3 or (size < 0.75 and 1.0 or 0.75)
-			local base = u == 0 and 0.17 or (0.25 + 0.05 * math.sin(math.pi * u)) * (u > 0.8 and 0.75 or 1)
-			local len = base * (1 + 0.4 * below) * cls * (0.8 + 0.4 * rnd()) * P.mane_len
-			-- under the throat the locks stop above the elbows, so the forelegs swing clear of them
-			if below > 0.2 then
-				len = math.min(len, (root[2] - 0.62) / 0.85)
-			end
-			local r0 = (u == 0 and 0.062 or 0.075 + 0.012 * below) * cls * (0.9 + 0.2 * rnd()) * math.sqrt(P.mane)
-			local bone = u < 0.2 and "head" or ((u < 0.6 and below < 0.3) and "neck" or "chest")
-			-- golden round the face, mid brown over the neck and shoulders, darkest under the throat and chest
-			local x = u * 0.55 + below * 0.45 + (rnd() - 0.5) * 0.3
-			local m = x < 0.28 and mane_g or (x < 0.7 and mane_m or mane_d)
-			local curl = add(mul(radial, 0.3), { 0, 0.2, 0 })
-			lock(locks, root, dir, len, r0, bone, m, u == 0 and 0.2 or 0.3, curl, u > 0.75 and 0.035 or nil)
-		end
-	end
-	-- beard: a few locks under the jaw, hanging down and back between the cheek ruffs
-	for k = 0, 2 do
-		local x = 0.035 + 0.04 * k
-		lock(locks, { x, 1.03 - P.head_low, 0.86 - 0.03 * k }, { 0.15 + 0.2 * k, -1, -0.35 }, 0.15 - 0.02 * k, 0.05, "head", mane_g, 0.1,
-			{ 0, 0.1, 0.1 }, 0.03)
-	end
-end
-
 -- the face is modelled at life size, then scaled up a little about the skull base (a big head reads as a lion),
 -- pitched down so the muzzle points slightly down, and moved with the rig's head
 local function rx(a) local c, s = math.cos(a), math.sin(a); return { { 1, 0, 0 }, { 0, c, -s }, { 0, s, c } } end
@@ -176,6 +143,12 @@ local function m_euler(M)
 	local z = math.atan2(M[2][1], M[1][1])
 	return { math.deg(x), math.deg(y), math.deg(z) }
 end
+local MZ0 = 1.10 -- the muzzle knob stretches everything in front of this plane (just in front of the eyes)
+local MUZ = P.muzzle -- (inside scaled() the name P is its point transform)
+local function muz(v)
+	if v[3] > MZ0 then return { v[1], v[2], MZ0 + (v[3] - MZ0) * P.muzzle } end
+	return v
+end
 local function scaled(list, o, k, d, pitch)
 	local Rp = rx(math.rad(pitch))
 	local function P(v)
@@ -185,9 +158,10 @@ local function scaled(list, o, k, d, pitch)
 	for _, q in ipairs(list) do
 		if q.a then
 			-- end points given in world space (at = 0): moving them is the whole transform
-			q.a, q.b = P(q.a), P(q.b)
+			q.a, q.b = P(muz(q.a)), P(muz(q.b))
 		else
-			q.pos = P(q.pos)
+			if q.pos[3] > MZ0 and type(q.size) == "table" then q.size = { q.size[1], q.size[2], q.size[3] * MUZ } end
+			q.pos = P(muz(q.pos))
 			q.rot = m_euler(mm(Rp, euler_m(q.rot or { 0, 0, 0 })))
 		end
 		if type(q.size) == "table" then q.size = mul(q.size, k) end
@@ -243,20 +217,144 @@ local face_paint = scaled({
 	S.ellipsoid{ at = { 0.065, 1.258, 1.15 }, r = { 0.011, 0.016, 0.04 }, op = "paint", mirror = "x", mat = dark },    -- pupils
 }, HEAD_O, HEAD_K, HEAD_DZ, HEAD_PITCH)
 
+-- leg thickness: widen the leg parts across the leg (x and z), toes a little
+local LEG_BONES = { upperarm_L = true, forearm_L = true, paw_L = true, thigh_L = true, shin_L = true, foot_L = true }
+local function thick(list)
+	local k = P.leg
+	for _, q in ipairs(list) do
+		if LEG_BONES[q.bone] then
+			if q.shape == "sphere" then
+				q.r = q.r * math.sqrt(k)
+			elseif type(q.size) == "table" then
+				q.size = { q.size[1] * k, q.size[2], q.size[3] * k }
+			elseif q.shape == "cone" then
+				q.r, q.r2 = q.r * k, q.r2 * k
+			end
+		end
+	end
+	return list
+end
+-- body depth: the chest and belly reach lower; the back line rises only 40% of the growth
+local function deep(list)
+	for _, q in ipairs(list) do
+		if type(q.size) == "table" then
+			local ry = q.size[2] * P.depth
+			q.pos = { q.pos[1], q.pos[2] - 0.6 * (ry - q.size[2]), q.pos[3] }
+			q.size = { q.size[1], ry, q.size[3] }
+		end
+	end
+	return list
+end
+
+-- ------------------------------------------------------------ mane: hair cards
+-- Two parts: a ruff that frames the face from just behind the eyes (crown, cheeks, beard), and the mane
+-- proper around an axis from behind the cheeks to behind the withers, in two layers (a short dark inner one
+-- and a long outer one). Every card lies along the mane like a shingle, facing out, and droops as it goes.
+-- Cards follow the bones of the mane volume under their roots.
+local function head_pt(v)
+	-- a point given in the life-size face's coordinates, placed the way scaled() places the face
+	local q = mv3(rx(math.rad(HEAD_PITCH)), { (v[1] - HEAD_O[1]) * HEAD_K, (v[2] - HEAD_O[2]) * HEAD_K, (v[3] - HEAD_O[3]) * HEAD_K })
+	return { HEAD_O[1] + q[1] + HEAD_DZ[1], HEAD_O[2] + q[2] + HEAD_DZ[2], HEAD_O[3] + q[3] + HEAD_DZ[3] }
+end
+local function head_dir(v) return mv3(rx(math.rad(HEAD_PITCH)), v) end
+local function strand(root, d, out_dir, len, droop, flick)
+	-- four points: out along d, sagging under its own weight, the tip flicking outwards
+	local pts, p, dd = { root }, root, norm(d)
+	for i = 1, 3 do
+		dd = norm(add(dd, { 0, -droop * i / 3, 0 }))
+		if i == 3 then dd = norm(add(dd, mul(out_dir, flick))) end
+		p = add(p, mul(dd, len / 3))
+		table.insert(pts, p)
+	end
+	return pts
+end
+local function mane_cards()
+	local cs = {}
+	-- ruff: rings round the face in the face's own frame; phi = 0 on top, pi / 2 at the side, pi under the jaw
+	for row = 0, 3 do
+		local z = 1.04 + P.ruff - row * 0.055
+		local per = 16
+		for k = 0, per - 1 do
+			local phi = (k + 0.5 + row * 0.5 + (rnd() - 0.5) * 0.4) / per * math.pi
+			local radial = { math.sin(phi), math.cos(phi), 0 }
+			local ry = phi < math.pi / 2 and 0.14 or 0.16
+			local root = head_pt({ (0.14 + 0.015 * row) * radial[1], 1.19 + ry * radial[2], z })
+			local rw = head_dir(radial)
+			local back = head_dir({ 0, 0, -1 })
+			local below = math.max(0, -radial[2])
+			local d = add(add(mul(back, 0.7), mul(rw, 0.6)), { 0, -0.15 - 0.3 * below, 0 })
+			local len = (0.17 + 0.05 * rnd() + 0.08 * below + 0.04 * row) * P.mane_len * math.sqrt(P.mane)
+			local x = 0.12 * row + 0.45 * below + 0.1 * rnd()
+			table.insert(cs, card{ pts = strand(root, d, rw, len, 0.3, 0.3), w = { 0.09 * math.sqrt(P.mane), 0.055 },
+				face = rw, mat = hair, tint = hair_tint(x), shade = 0.55, mirror = "x" })
+		end
+	end
+	-- crown: short rows over the top of the skull between the ears, lying back into the mane
+	for row = 0, 2 do
+		local z = 0.97 + P.ruff - row * 0.07
+		for k = 0, 3 do
+			local x = (k + 0.5 + 0.3 * (rnd() - 0.5)) / 4 * 0.2 - 0.1 + (row % 2) * 0.02
+			local root = head_pt({ x, 1.31 - 0.01 * row, z })
+			local up = head_dir({ 0, 1, 0 })
+			local d = add(head_dir({ x * 1.5, 0.35, -1 }), { 0, -0.1, 0 })
+			table.insert(cs, card{ pts = strand(root, d, up, (0.13 + 0.04 * row + 0.03 * rnd()) * P.mane_len, 0.25, 0.25),
+				w = { 0.08, 0.05 }, face = up, mat = hair, tint = hair_tint(0.1 + 0.15 * row + 0.1 * rnd()), shade = 0.5 })
+		end
+	end
+	-- the mane proper
+	local A0, A1 = { 0, 1.12 - P.head_low, 0.74 }, { 0, 1.0, 0.28 }
+	local t = norm(add(A1, mul(A0, -1)))
+	local up = norm(add({ 0, 1, 0 }, mul(t, -t[2])))
+	local rings = 16
+	for layer = 0, 2 do
+		for ri = 0, rings - 1 do
+			local u = (ri + 0.33 * layer + (rnd() - 0.5) * 0.4) / rings
+			local c = lerp(A0, A1, u)
+			local per = 15
+			for k = 0, per - 1 do
+				local phi = (k + 0.25 + ((ri + layer) % 2) * 0.5 + (rnd() - 0.5) * 0.35) / per * math.pi
+				local cp, sp = math.cos(phi), math.sin(phi)
+				local radial = add(mul(up, cp), { sp, 0, 0 })
+				local below = math.max(0, -cp)
+				-- a low crown (no beehive), a deep ruff under the throat and over the chest
+				local R = (0.21 + 0.05 * math.sin(math.pi * u) + 0.1 * below - 0.025 * math.max(0, cp)) * P.mane
+				local root = add(c, mul(radial, R * (0.78 + 0.1 * layer)))
+				-- inner layers lie closer, the outer one stands out: the mane's volume
+				local d = add(add(t, mul(radial, 0.45 + 0.25 * layer)), { (rnd() - 0.5) * 0.25, -0.2 - 0.45 * below, 0 })
+				local len = (0.27 + 0.1 * math.sin(math.pi * u)) * (1 + 0.5 * below) * (0.8 + 0.4 * rnd()) * P.mane_len
+				len = len * (0.7 + 0.15 * layer)
+				if u > 0.85 then len = len * 0.7 end
+				-- under the throat the hair stops above the elbows, so the forelegs swing clear of it
+				if below > 0.2 then len = math.min(len, (root[2] - 0.6) / 0.8) end
+				-- golden round the face, mid brown over the neck and shoulders, darkest underneath and deep inside
+				local x = u * 0.6 + below * 0.5 + (rnd() - 0.5) * 0.15 + (2 - layer) * 0.12
+				local face = norm(add(radial, { (rnd() - 0.5) * 0.4, (rnd() - 0.5) * 0.3, (rnd() - 0.5) * 0.3 }))
+				table.insert(cs, card{ pts = strand(root, d, radial, len, 0.3, 0.3),
+					w = { (0.11 + 0.04 * rnd()) * math.sqrt(P.mane), 0.06 + 0.02 * rnd() }, face = face, mat = hair, tint = hair_tint(x),
+					shade = 0.4 + 0.08 * layer, mirror = "x" })
+			end
+		end
+	end
+	return cs
+end
+
 return group{ name = "lion", scale = { P.width, P.height, P.length },
 	rig,
 	sculpt{ name = "body", voxel = 0.008, tris = 36000, mat = fur, skin = "hips", bone = "spine",
-		ao = { strength = 0.65, reach = 0.1 },
+		ao = { strength = 0.65, reach = 0.1 }, cards = mane_cards(),
 		-- torso: deep narrow rib cage, a deep brisket between the forelegs, narrow waist with a loose belly
 		-- fold in front of the hind legs, a slightly higher croup sloping to the tail
+		deep({
 		S.ellipsoid{ bone = "chest", at = { 0, 0.86, 0.2 }, r = { 0.27, 0.31, 0.42 } },
 		S.ellipsoid{ bone = "chest", at = { 0, 0.78, 0.42 }, r = { 0.22, 0.24, 0.18 }, blend = 0.14 },
 		S.ellipsoid{ bone = "spine", at = { 0, 0.88, -0.15 }, r = { 0.205, 0.225, 0.37 }, blend = 0.2 },
 		S.ellipsoid{ bone = "spine", at = { 0, 0.675, -0.24 }, r = { 0.165, 0.11, 0.22 }, blend = 0.15 },           -- belly fold
+		}),
 		S.ellipsoid{ bone = "hips", at = { 0, 0.925, -0.47 }, r = { 0.2, 0.18, 0.23 }, blend = 0.16 },             -- croup
 		S.ellipsoid{ bone = "hips", at = { 0.1, 0.825, -0.6 }, r = { 0.11, 0.18, 0.13 }, blend = 0.1, mirror = "x" }, -- rump
 		S.ellipsoid{ bone = "scapula_L", at = { 0.135, 1.02, 0.31 }, r = { 0.075, 0.16, 0.12 }, rot = { -18, 0, 0 },
 			blend = 0.1, mirror = "x" },                                                                         -- shoulder blades
+		thick({
 		-- front legs: point of the shoulder, triceps behind, elbow point, a muscular forearm tapering to a slim
 		-- wrist with the carpal pad behind it, a short pastern and a round wide paw
 		S.ellipsoid{ bone = "upperarm_L", at = { 0.185, 0.8, 0.43 }, r = { 0.11, 0.12, 0.1 }, blend = 0.1, mirror = "x" },
@@ -287,22 +385,21 @@ return group{ name = "lion", scale = { P.width, P.height, P.length },
 		S.sphere{ bone = "foot_L", at = { 0.176, 0.035, -0.55 }, r = 0.035, blend = 0.012, mirror = "x" },
 		S.sphere{ bone = "foot_L", at = { 0.21, 0.035, -0.55 }, r = 0.035, blend = 0.012, mirror = "x" },
 		S.sphere{ bone = "foot_L", at = { 0.242, 0.033, -0.565 }, r = 0.033, blend = 0.012, mirror = "x" },
+		}),
 		S.noise{ amp = 0.003, size = 0.03, kind = "bumps", seed = 21 },
 		-- neck under the mane
 		S.capsule{ bone = "neck", a = { 0, 1.0, 0.4 }, b = { 0, 1.11 - P.head_low, 0.7 }, r = 0.18, blend = 0.12 },
 		face_shapes,
 		-- mane volume under the locks
-		S.ellipsoid{ bone = "neck", at = { 0, 1.06 - 0.6 * P.head_low, 0.57 }, r = { 0.27, 0.3, 0.3 }, blend = 0.1, mat = mane_m,
+		S.ellipsoid{ bone = "neck", at = { 0, 1.03 - 0.6 * P.head_low, 0.57 }, r = { 0.25, 0.25, 0.3 }, blend = 0.1, mat = mane_d,
 			noise = { amp = 0.02, size = 0.06, kind = "strands", seed = 2 } },
-		S.ellipsoid{ bone = "head", at = { 0, 1.25 - P.head_low, 0.71 }, r = { 0.21, 0.12, 0.15 }, blend = 0.08, mat = mane_m,
+		S.ellipsoid{ bone = "head", at = { 0, 1.22 - P.head_low, 0.69 }, r = { 0.18, 0.1, 0.13 }, blend = 0.08, mat = mane_d,
 			noise = { amp = 0.02, size = 0.05, kind = "strands", seed = 3 } },                                   -- crown
-		S.ellipsoid{ bone = "head", at = { 0.165, 1.09 - P.head_low, 0.78 }, r = { 0.11, 0.18, 0.12 }, blend = 0.06, mat = mane_g, mirror = "x",
-			noise = { amp = 0.015, size = 0.05, kind = "strands", seed = 4 } },                                  -- sideburns
+		S.ellipsoid{ bone = "head", at = { 0.14, 1.09 - P.head_low, 0.75 }, r = { 0.09, 0.15, 0.1 }, blend = 0.06, mat = mane_d, mirror = "x" }, -- under the cheek ruff
 		S.ellipsoid{ bone = "chest", at = { 0, 0.9, 0.52 }, r = { 0.2, 0.25, 0.17 }, blend = 0.1, mat = mane_d,
 			noise = { amp = 0.02, size = 0.06, kind = "strands", seed = 5 } },                                   -- chest
-		S.ellipsoid{ bone = "chest", at = { 0.1, 1.04, 0.36 }, r = { 0.16, 0.18, 0.18 }, blend = 0.1, mat = mane_m, mirror = "x",
+		S.ellipsoid{ bone = "chest", at = { 0.1, 1.04, 0.36 }, r = { 0.16, 0.18, 0.18 }, blend = 0.1, mat = mane_d, mirror = "x",
 			noise = { amp = 0.02, size = 0.06, kind = "strands", seed = 6 } },                                   -- over the shoulders
-		locks,
 		-- tail: thick base, tapering along the curve, the tip curling up into a dark tuft
 		S.cone{ bone = "tail1", a = { 0, 1.01, -0.66 }, b = { 0, 0.886, -0.766 }, r = 0.065, r2 = 0.047, blend = 0.05 },
 		S.cone{ bone = "tail2", a = { 0, 0.886, -0.766 }, b = { 0, 0.76, -0.865 }, r = 0.045, r2 = 0.039, blend = 0.012 },

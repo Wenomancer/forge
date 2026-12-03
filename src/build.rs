@@ -34,6 +34,22 @@ pub struct Material {
     /// linear RGB
     pub emit: Vec3,
     pub glow: f32,
+    /// index into `Built::textures`: multiplies the base colour, its alpha cuts holes with `cut`
+    pub tex: Option<usize>,
+    /// alpha cutoff (glTF alphaMode MASK)
+    pub cut: Option<f32>,
+    /// seen from both sides
+    pub double: bool,
+}
+
+/// A generated texture: RGBA8, sRGB colour, straight alpha.
+pub struct Texture {
+    pub name: String,
+    pub w: u32,
+    pub h: u32,
+    pub rgba: Vec<u8>,
+    /// the alpha cutoff its mips keep the coverage for
+    pub cut: f32,
 }
 
 pub struct Sub {
@@ -42,11 +58,15 @@ pub struct Sub {
     /// Skinned parts: per vertex, up to four joints (indices into `Skin::joints`) and weights.
     pub joints: Vec<[u16; 4]>,
     pub weights: Vec<[f32; 4]>,
+    /// Cards (open, double-sided ribbons): left out of the closed-surface checks
+    pub card: bool,
+    /// Cards: per vertex, the point whose skin weights it takes (the card's root)
+    pub anchor: Vec<Vec3>,
 }
 
 impl Sub {
     pub fn new(mesh: Mesh, mat: usize) -> Sub {
-        Sub { mesh, mat, joints: Vec::new(), weights: Vec::new() }
+        Sub { mesh, mat, joints: Vec::new(), weights: Vec::new(), card: false, anchor: Vec::new() }
     }
 }
 
@@ -116,6 +136,7 @@ pub struct Built {
     pub parts: Vec<Part>,
     pub root: ExNode,
     pub mats: Vec<Material>,
+    pub textures: Vec<Texture>,
     pub notes: Vec<String>,
     pub clips: Vec<Clip>,
     /// Rest-pose world matrix of every node, by ExNode id. Pose vectors (`rest()`, `pose()`) hold
@@ -187,6 +208,9 @@ impl Ctx {
             rough: 0.6,
             emit: Vec3::ZERO,
             glow: 1.0,
+            tex: None,
+            cut: None,
+            double: false,
         });
         self.default_mat = Some(self.mats.len() - 1);
         self.mats.len() - 1
@@ -256,13 +280,64 @@ impl Ctx {
                 one(prims::tube(&p, radii, count(*seg, 3, "seg")?, *caps, count(*smooth, 0, "smooth")?))
             }
             Geo::Plane { size, div } => one(prims::plane(size[0], size[1], count(*div, 1, "div")?)),
-            Geo::Sculpt { voxel, parts, refine, tris, noise, ao, .. } => {
+            Geo::Sculpt { voxel, parts, refine, tris, noise, ao, cards, .. } => {
+                let mut subs = self.sculpt_surface(parts, *voxel, *refine, *tris, noise.as_ref(), ao.as_ref(), mat, path)?;
+                subs.extend(self.card_subs(cards, mat, path)?);
+                subs
+            }
+        })
+    }
+
+    /// Cards grouped by material: one open, double-sided sub-mesh each.
+    fn card_subs(&mut self, cards: &[crate::scene::CardDesc], mat: usize, path: &str) -> Result<Vec<Sub>> {
+        let mut by_mat: Vec<(usize, Mesh, Vec<Vec3>)> = Vec::new();
+        for (i, c) in cards.iter().enumerate() {
+            let m = match c.mat {
+                Some(m) => self.check_mat(m as usize, &format!("{path} card #{}", i + 1))?,
+                None => mat,
+            };
+            let k = match by_mat.iter().position(|x| x.0 == m) {
+                Some(k) => k,
+                None => {
+                    by_mat.push((m, Mesh::default(), Vec::new()));
+                    by_mat.len() - 1
+                }
+            };
+            let (_, mesh, anchor) = &mut by_mat[k];
+            crate::cards::ribbon(mesh, anchor, c, &format!("{path} card #{}", i + 1))?;
+        }
+        Ok(by_mat
+            .into_iter()
+            .map(|(m, mesh, anchor)| {
+                let mut s = Sub::new(mesh, m);
+                s.card = true;
+                s.anchor = anchor;
+                s
+            })
+            .collect())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn sculpt_surface(
+        &mut self,
+        parts: &[crate::scene::SdfDesc],
+        voxel: f32,
+        refine: f32,
+        tris: f32,
+        noise: Option<&crate::scene::NoiseDesc>,
+        ao: Option<&crate::scene::AoDesc>,
+        mat: usize,
+        path: &str,
+    ) -> Result<Vec<Sub>> {
+        let (voxel, refine, tris) = (&voxel, &refine, &tris);
+        Ok({
+            {
                 for (i, p) in parts.iter().enumerate() {
                     if let Some(m) = p.mat {
                         self.check_mat(m as usize, &format!("{path} part #{}", i + 1))?;
                     }
                 }
-                let field = sdf::Field::from_desc(parts, noise.as_ref()).with_context(|| path.to_string())?;
+                let field = sdf::Field::from_desc(parts, noise).with_context(|| path.to_string())?;
                 let refine = if *refine > 0.0 { refine.round() as usize } else { 3 };
                 let (voxel, tris) = match draft() {
                     Some(f) => (*voxel * f, 0),
@@ -272,7 +347,7 @@ impl Ctx {
                 if let Some(n) = info.note {
                     self.notes.push(format!("{path}: {n}"));
                 }
-                let ao = ao.filter(|a| a.strength > 0.0 && a.reach > 0.0 && draft().is_none());
+                let ao = ao.copied().filter(|a| a.strength > 0.0 && a.reach > 0.0 && draft().is_none());
                 if !field.has_soft_paint() && ao.is_none() {
                     return Ok(sdf::split_by_material(&mesh, &vmat, mat).into_iter().map(|(mesh, mat)| Sub::new(mesh, mat)).collect());
                 }
@@ -357,6 +432,9 @@ impl Ctx {
                     pivot_shift = shift;
                     for sb in &mut subs {
                         sb.mesh.translate(shift);
+                        for a in &mut sb.anchor {
+                            *a += shift;
+                        }
                     }
                 }
             }
@@ -369,7 +447,7 @@ impl Ctx {
                 None => crate::uv::UvMode::Auto,
                 Some(u) => crate::uv::UvMode::parse(u).ok_or_else(|| anyhow::anyhow!("{path}: uv must be auto, box, cyl, sphere or none"))?,
             };
-            for sb in &mut subs {
+            for sb in subs.iter_mut().filter(|sb| !sb.card) {
                 crate::uv::apply(&mut sb.mesh, uvm, node.uvscale.unwrap_or(1.0));
             }
             self.parts.push(Part { name: name.clone(), path: path.clone(), kind, world, subs, skin: None });
@@ -401,22 +479,48 @@ impl Ctx {
 }
 
 pub fn build(desc: &SceneDesc, name: &str) -> Result<Built> {
-    let mats = desc
-        .materials
-        .iter()
-        .enumerate()
-        .map(|(i, m): (usize, &MatDesc)| {
-            debug_assert_eq!(m.id as usize, i);
-            Material {
-                name: m.name.clone(),
-                color: lin3(m.color),
-                metal: m.metal.clamp(0.0, 1.0),
-                rough: m.rough.clamp(0.02, 1.0),
-                emit: lin3(m.emit),
-                glow: m.glow.max(0.0),
-            }
-        })
-        .collect();
+    // textures: one per distinct description, generated once
+    let mut textures: Vec<Texture> = Vec::new();
+    let mut tex_keys: Vec<crate::scene::TexDesc> = Vec::new();
+    let mut mats = Vec::with_capacity(desc.materials.len());
+    for (i, m) in desc.materials.iter().enumerate() {
+        let m: &MatDesc = m;
+        debug_assert_eq!(m.id as usize, i);
+        if let Some(a) = m.alpha
+            && !(0.0..=1.0).contains(&a)
+        {
+            bail!("material '{}': alpha (cutoff) must be 0..1", m.name);
+        }
+        let tex = match &m.tex {
+            None => None,
+            Some(t) => Some(match tex_keys.iter().position(|k| k == t) {
+                Some(k) => k,
+                None => {
+                    let rgba = crate::tex::generate(t).with_context(|| format!("material '{}'", m.name))?;
+                    textures.push(Texture {
+                        name: format!("{}_{}", t.kind, textures.len()),
+                        w: crate::tex::TEX_W,
+                        h: crate::tex::TEX_H,
+                        rgba,
+                        cut: m.alpha.unwrap_or(0.5),
+                    });
+                    tex_keys.push(t.clone());
+                    textures.len() - 1
+                }
+            }),
+        };
+        mats.push(Material {
+            name: m.name.clone(),
+            color: lin3(m.color),
+            metal: m.metal.clamp(0.0, 1.0),
+            rough: m.rough.clamp(0.02, 1.0),
+            emit: lin3(m.emit),
+            glow: m.glow.max(0.0),
+            tex,
+            cut: m.alpha,
+            double: m.double,
+        });
+    }
     let mut ctx = Ctx { parts: Vec::new(), mats, default_mat: None, names: HashMap::new(), notes: Vec::new(), next_id: 0, skins: Vec::new() };
     let root = ctx.walk(&desc.root, Mat4::IDENTITY, None, "")?;
     let clips = resolve_clips(&desc.clips, &root)?;
@@ -433,7 +537,7 @@ pub fn build(desc: &SceneDesc, name: &str) -> Result<Built> {
     for job in skins {
         bind_skin(&mut ctx.parts, &root, &node_rest, job)?;
     }
-    Ok(Built { name: name.to_string(), parts: ctx.parts, root, mats: ctx.mats, notes: ctx.notes, clips, node_rest })
+    Ok(Built { name: name.to_string(), parts: ctx.parts, root, mats: ctx.mats, textures, notes: ctx.notes, clips, node_rest })
 }
 
 /// Skin weights from the sculpt's parts: every vertex follows the bones of the parts it is made
@@ -473,9 +577,9 @@ fn bind_skin(parts: &mut [Part], root: &ExNode, node_rest: &[Mat4], job: Pending
     }
     let part = &mut parts[job.part];
     for sub in &mut part.subs {
-        let jw: Vec<([u16; 4], [f32; 4])> = sub
-            .mesh
-            .pos
+        // cards take the weights of their root; surface vertices their own
+        let at: &Vec<Vec3> = if sub.card && sub.anchor.len() == sub.mesh.pos.len() { &sub.anchor } else { &sub.mesh.pos };
+        let jw: Vec<([u16; 4], [f32; 4])> = at
             .par_iter()
             .map(|v| {
                 let mut acc: Vec<(u16, f32)> = Vec::new();
@@ -676,9 +780,16 @@ impl Built {
         out
     }
 
-    /// World-space copy of every sub-mesh: (mesh, material index, part index).
-    pub fn world_meshes(&self) -> Vec<(Mesh, usize, usize)> {
-        self.world_meshes_with(&self.rest())
+    /// World-space copy of every closed surface (cards left out): (mesh, material index, part index).
+    pub fn world_surfaces(&self) -> Vec<(Mesh, usize, usize)> {
+        let worlds = self.rest();
+        let mut out = Vec::new();
+        for (pi, p) in self.parts.iter().enumerate() {
+            for s in p.subs.iter().filter(|s| !s.card) {
+                out.push((self.sub_world(pi, s, &worlds), s.mat, pi));
+            }
+        }
+        out
     }
 
     pub fn world_meshes_with(&self, worlds: &[Mat4]) -> Vec<(Mesh, usize, usize)> {
