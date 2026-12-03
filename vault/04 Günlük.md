@@ -132,3 +132,20 @@
       - parça birleştirme (tek mesh/malzeme);
       - dal üretici.
     - Görseller (repo dışı): `~/desktop_local/TheDream/kiln-test/work/cmp_tree/agac_yan_yana.png`.
+  - **Araştırma: kendi ML'imizi eğitebilir miyiz? (sahibin sorusu, iki bağımsız araştırmacı)**
+    - Kaynaklı dosya: `market-intel/raw/2026-12-03-own-ml-dossier.md`.
+    - **Meshy/Tripo gibi büyük üretici: hayır.**
+      - Tek bir son eğitim koşusu $13 bin – $200 bin+ (TRELLIS 64×A100 ~10 gün, TripoSG 160×A100 ~21 gün).
+      - NVIDIA kümesi şart; Mac'te olmaz.
+      - Veri lisansları karışık (Objaverse'te NC/SA var, ShapeNet ticari değil).
+      - Çıktısı düzenlenemeyen yoğun mesh.
+    - **TRELLIS.2 ince ayarı ucuz:** 1×A100'de ~12 saat, $10–26 (HF blog, 2026-11-12). Ama bulut/NVIDIA, sadece geometri, bize fark kazandırmıyor.
+    - **forge'a uyan, $0 ve yerel yol:**
+      1. Uydurma döngüsü: referans fotoğraf → ayarlar. Bilgisayar ayarları kendisi çevirir (CMA-ES), her render'ı fotoğrafla karşılaştırır (siluet, DINOv2, bölge renkleri). Eğitim yok; ~1.500 render, dakikalar.
+      2. Post rengi ayarları fotoğrafa uydurulur ("tek renk" sorununa doğrudan cevap).
+      3. forge'un kendi render'larıyla eğitilmiş küçük bir "resimden ayara" modeli: lisans derdi olmayan, başkasında olmayan veri; asıl kalıcı fark bu.
+    - **Şimdilik değil:** Luau için küçük kod modeli ince ayarı (Claude daha iyi; sadece çevrimdışı ürün gerekirse).
+    - **Riskler:**
+      - Döngü, ailenin ifade edebildiğinin ötesine geçemez.
+      - Fotoğraf ile render arasında fark var.
+      - Eleştirmenler 3D hatalarını kaçırabilir: geometri ve hareket kontrolleri ile sahibin son sözü kalır.
