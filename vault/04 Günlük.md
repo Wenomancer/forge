@@ -107,3 +107,28 @@
       - Sprite / piksel çıktı.
     - **Sonuç:** sert yüzeyli eşyada Kiln bizden hızlı ve olgun (ücretsiz, MIT). forge'un farkı canlılar, hareket ve hareket kontrolü.
     - Kayıt: market-intel kanıtı eklendi. Görseller `examples/out/kiln/` (repo dışı).
+  - **Son test: ağaç, forge ve Kiln (aynı brief, 15 dk ve en fazla 5 tur, iki bağımsız ajan aynı anda):**
+    - Brief: meşe benzeri yapraklı ağaç, 6–8 m, kök genişlemesi, en az iki kat görünür dal, topak taç ve boşluklar, renk farkı, en fazla 30 bin üçgen.
+    - **forge:**
+      - 3,5 dk, 5 tur, 29.612 üçgen, 64 parça (85 çizim çağrısı).
+      - Khronos 0 hata; Unity temiz.
+      - Görünüş: temiz, çizgi film tarzı "brokoli" ağaç. Taç dolu toplardan oluşuyor; ikinci kat dallar görünmüyor; az boşluk.
+      - Eksikler:
+        - ağaç/dal üretici yok;
+        - yaprak kartı ve doku (resim) girişi yok;
+        - tüpler heykele kaynaşmıyor;
+        - parçaları tek meshe birleştirme yok;
+        - QEM hedef üçgeni aşıyor.
+    - **Kiln:**
+      - 6,3 dk, 5 tur, 29.472 üçgen, 3 mesh (3 çizim çağrısı).
+      - Khronos 0 hata; Unity temiz.
+      - Görünüş: ağaca daha çok benziyor. Üç kat dal görünüyor, yapraklı kenarlar, boşluklar ve prosedürel kabuk dokusu var.
+      - Kusurlar: içteki yeşil toplar görünüyor; yapraklar baklava şeklinde; meşe gibi okunmuyor.
+      - Onda da ağaç üretici yok; dallanmayı ajan elle yazdı.
+    - **Sonuç:** bu turda Kiln briefe daha uygun ve oyuna daha hazır (3 çizim çağrısı).
+    - **forge'a eklenecekler:**
+      - özel mesh/kart geometrisi (yaprak kartı);
+      - prosedürel doku;
+      - parça birleştirme (tek mesh/malzeme);
+      - dal üretici.
+    - Görseller (repo dışı): `~/desktop_local/TheDream/kiln-test/work/cmp_tree/agac_yan_yana.png`.
