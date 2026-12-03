@@ -2,7 +2,7 @@
 //! meshed with surface nets and refined by projecting vertices onto the surface.
 
 use crate::mesh::Mesh;
-use crate::scene::SdfDesc;
+use crate::scene::{NoiseDesc, SdfDesc};
 use anyhow::{Result, bail};
 use glam::{Quat, Vec2, Vec3};
 use rayon::prelude::*;
@@ -12,6 +12,10 @@ pub enum Op {
     Add,
     Sub,
     Inter,
+    /// does not change the shape; colours the surface inside its volume
+    Paint,
+    /// displaces everything listed before it (S.noise step)
+    Displace,
 }
 
 #[derive(Clone, Debug)]
@@ -25,9 +29,153 @@ enum Shape {
     Cyl(Vec3, Vec3, f32, f32),
 }
 
+// ------------------------------------------------------------ noise
+
+#[inline]
+fn hash3(x: i32, y: i32, z: i32, seed: u32) -> u32 {
+    let mut h = (x as u32).wrapping_mul(0x8da6_b343)
+        ^ (y as u32).wrapping_mul(0xd816_3841)
+        ^ (z as u32).wrapping_mul(0xcb1a_b31f)
+        ^ seed.wrapping_mul(0x9e37_79b9);
+    h ^= h >> 13;
+    h = h.wrapping_mul(0x5bd1_e995);
+    h ^ (h >> 15)
+}
+
+#[inline]
+fn gdot(h: u32, x: f32, y: f32, z: f32) -> f32 {
+    match h % 12 {
+        0 => x + y,
+        1 => -x + y,
+        2 => x - y,
+        3 => -x - y,
+        4 => x + z,
+        5 => -x + z,
+        6 => x - z,
+        7 => -x - z,
+        8 => y + z,
+        9 => -y + z,
+        10 => y - z,
+        _ => -y - z,
+    }
+}
+
+/// Gradient (Perlin) noise, roughly in [-1, 1], one unit = one feature.
+pub fn perlin(p: Vec3, seed: u32) -> f32 {
+    let i = p.floor();
+    let f = p - i;
+    let (x, y, z) = (i.x as i32, i.y as i32, i.z as i32);
+    let u = f * f * f * (f * (f * 6.0 - Vec3::splat(15.0)) + Vec3::splat(10.0));
+    let c = |dx: i32, dy: i32, dz: i32| gdot(hash3(x + dx, y + dy, z + dz, seed), f.x - dx as f32, f.y - dy as f32, f.z - dz as f32);
+    let lerp = |a: f32, b: f32, t: f32| a + (b - a) * t;
+    let x00 = lerp(c(0, 0, 0), c(1, 0, 0), u.x);
+    let x10 = lerp(c(0, 1, 0), c(1, 1, 0), u.x);
+    let x01 = lerp(c(0, 0, 1), c(1, 0, 1), u.x);
+    let x11 = lerp(c(0, 1, 1), c(1, 1, 1), u.x);
+    lerp(lerp(x00, x10, u.y), lerp(x01, x11, u.y), u.z)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum NoiseKind {
+    Bumps,
+    Ridged,
+    Strands,
+}
+
+#[derive(Clone, Debug)]
+pub struct Noise {
+    amp: f32,
+    inv_size: f32,
+    kind: NoiseKind,
+    octaves: u32,
+    seed: u32,
+    /// strands: bounding radius of the part (tufts are `size` wide at that radius)
+    radius: f32,
+}
+
+impl Noise {
+    fn from_desc(d: &NoiseDesc, radius: f32, what: &str) -> Result<Noise> {
+        let kind = match d.kind.as_str() {
+            "bumps" => NoiseKind::Bumps,
+            "ridged" => NoiseKind::Ridged,
+            "strands" => NoiseKind::Strands,
+            o => bail!("{what}: noise kind must be bumps, ridged or strands (got '{o}')"),
+        };
+        if !(d.amp >= 0.0 && d.size > 0.0) {
+            bail!("{what}: noise needs amp >= 0 and size > 0");
+        }
+        Ok(Noise {
+            amp: d.amp,
+            inv_size: 1.0 / d.size,
+            kind,
+            octaves: (d.octaves.round() as u32).clamp(1, 8),
+            seed: d.seed.round() as i64 as u32,
+            radius: radius.max(1e-4),
+        })
+    }
+
+    fn fbm(&self, q: Vec3) -> f32 {
+        let (mut sum, mut norm, mut a, mut f) = (0.0, 0.0, 1.0, 1.0);
+        for o in 0..self.octaves {
+            sum += a * perlin(q * f, self.seed.wrapping_add(o * 7919));
+            norm += a;
+            a *= 0.5;
+            f *= 2.03;
+        }
+        sum / norm
+    }
+
+    fn ridged(&self, q: Vec3) -> f32 {
+        let (mut sum, mut norm, mut a, mut f) = (0.0, 0.0, 1.0, 1.0);
+        for o in 0..self.octaves {
+            // soft |x| keeps the crests rounded (a knife-edge crest thinner than a voxel
+            // makes surface nets produce non-manifold edges)
+            let x = perlin(q * f, self.seed.wrapping_add(o * 7919));
+            let n = 1.0 - ((x * x + 0.04).sqrt() - 0.2) / 0.82;
+            sum += a * n * n;
+            norm += a;
+            a *= 0.5;
+            f *= 2.03;
+        }
+        sum / norm
+    }
+
+    /// Add the displacement to distance `d` at point `p`. Far from the surface the noise fades out
+    /// smoothly (it cannot move the surface there, and skipping it keeps meshing fast).
+    #[inline]
+    fn apply(&self, d: f32, p: Vec3) -> f32 {
+        let near = self.amp * 2.0 + 1.0 / self.inv_size;
+        let a = d.abs();
+        if a >= near * 2.0 {
+            return d;
+        }
+        let w = if a <= near { 1.0 } else { 2.0 - a / near };
+        d + self.offset(p) * w
+    }
+
+    /// Signed-distance offset at local point `p` (positive = surface moves inward).
+    #[inline]
+    fn offset(&self, p: Vec3) -> f32 {
+        match self.kind {
+            NoiseKind::Bumps => self.amp * self.fbm(p * self.inv_size),
+            NoiseKind::Ridged => -self.amp * (self.ridged(p * self.inv_size) - 0.5) * 2.0,
+            NoiseKind::Strands => {
+                let l = p.length();
+                if l < 1e-6 {
+                    return 0.0;
+                }
+                // constant along rays from the centre: tufts that point outward
+                let q = p / l * (self.radius * self.inv_size);
+                -self.amp * self.ridged(q)
+            }
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Part {
     shape: Shape,
+    noise: Option<Noise>,
     pos: Vec3,
     inv_rot: Quat,
     pub op: Op,
@@ -137,7 +285,12 @@ impl Shape {
 impl Part {
     #[inline]
     fn dist_one(&self, p: Vec3) -> f32 {
-        self.shape.dist(self.inv_rot * (p - self.pos))
+        let l = self.inv_rot * (p - self.pos);
+        let d = self.shape.dist(l);
+        match &self.noise {
+            Some(n) => n.apply(d, l),
+            None => d,
+        }
     }
 
     #[inline]
@@ -170,6 +323,8 @@ fn smax(a: f32, b: f32, k: f32) -> f32 {
 
 pub struct Field {
     pub parts: Vec<Part>,
+    /// displacement of the whole sculpt (world space)
+    pub noise: Option<Noise>,
 }
 
 fn v3(a: [f32; 3]) -> Vec3 {
@@ -181,10 +336,11 @@ pub fn euler_deg(r: [f32; 3]) -> Quat {
 }
 
 impl Field {
-    pub fn from_desc(descs: &[SdfDesc]) -> Result<Field> {
+    pub fn from_desc(descs: &[SdfDesc], global: Option<&NoiseDesc>) -> Result<Field> {
         let mut parts = Vec::new();
         for (i, d) in descs.iter().enumerate() {
             let shape = match d.shape.as_str() {
+                "noise" => Shape::Sphere(0.0),
                 "sphere" => Shape::Sphere(d.r),
                 "ellipsoid" => Shape::Ellipsoid(v3(d.size)),
                 "box" => Shape::Box(v3(d.size) * 0.5, d.round.min(v3(d.size).min_element() * 0.5)),
@@ -198,7 +354,19 @@ impl Field {
                 "add" => Op::Add,
                 "sub" => Op::Sub,
                 "inter" => Op::Inter,
-                other => bail!("sculpt part #{}: unknown op '{}' (add|sub|inter)", i + 1, other),
+                "noise" => {
+                    if d.noise.is_none() {
+                        bail!("sculpt part #{}: S.noise needs amp/size", i + 1);
+                    }
+                    Op::Displace
+                }
+                "paint" => {
+                    if d.mat.is_none() {
+                        bail!("sculpt part #{}: op = 'paint' needs a mat", i + 1);
+                    }
+                    Op::Paint
+                }
+                other => bail!("sculpt part #{}: unknown op '{}' (add|sub|inter|paint)", i + 1, other),
             };
             let mirror = match d.mirror.as_deref() {
                 None => None,
@@ -221,6 +389,15 @@ impl Field {
                 bmin = bmin.min(w);
                 bmax = bmax.max(w);
             }
+            let radius = lmin.abs().max(lmax.abs()).max_element();
+            let noise = match &d.noise {
+                Some(nd) => Some(Noise::from_desc(nd, radius, &format!("sculpt part #{}", i + 1))?),
+                None => None,
+            };
+            if let Some(n) = &noise {
+                bmin -= Vec3::splat(n.amp);
+                bmax += Vec3::splat(n.amp);
+            }
             if let Some(ax) = mirror {
                 let (mut mn, mut mx) = (bmin, bmax);
                 mn[ax] = -bmax[ax];
@@ -230,6 +407,7 @@ impl Field {
             }
             parts.push(Part {
                 shape,
+                noise,
                 pos,
                 inv_rot: rot.inverse(),
                 op,
@@ -243,21 +421,39 @@ impl Field {
         if !parts.iter().any(|p| p.op == Op::Add) {
             bail!("sculpt needs at least one part with op = 'add'");
         }
-        Ok(Field { parts })
+        if parts.first().map(|p| p.op) == Some(Op::Displace) {
+            bail!("S.noise displaces the parts listed before it, so it cannot come first");
+        }
+        let noise = match global {
+            Some(nd) => {
+                if nd.kind == "strands" {
+                    bail!("sculpt noise: 'strands' only works on a part (tufts grow from the part's centre)");
+                }
+                Some(Noise::from_desc(nd, 1.0, "sculpt")?)
+            }
+            None => None,
+        };
+        Ok(Field { parts, noise })
     }
 
+    /// Field value: parts in order; `S.noise` steps displace what came before them; the
+    /// sculpt-wide noise displaces the final shape.
     #[inline]
     pub fn eval(&self, p: Vec3) -> f32 {
         let mut d = 1e9f32;
         for part in &self.parts {
-            let di = part.dist(p);
             d = match part.op {
-                Op::Add => smin(d, di, part.k),
-                Op::Sub => smax(d, -di, part.k),
-                Op::Inter => smax(d, di, part.k),
+                Op::Add => smin(d, part.dist(p), part.k),
+                Op::Sub => smax(d, -part.dist(p), part.k),
+                Op::Inter => smax(d, part.dist(p), part.k),
+                Op::Paint => d,
+                Op::Displace => part.noise.as_ref().map_or(d, |n| n.apply(d, part.inv_rot * (p - part.pos))),
             };
         }
-        d
+        match &self.noise {
+            Some(n) => n.apply(d, p),
+            None => d,
+        }
     }
 
     pub fn grad(&self, p: Vec3, h: f32) -> Vec3 {
@@ -267,12 +463,19 @@ impl Field {
         Vec3::new(dx, dy, dz) / (2.0 * h)
     }
 
-    /// Material at a surface point: a carving part with its own material paints its cut surface;
+    /// Material at a surface point: a `paint` part colours what lies inside it; a carving part with
+    /// its own material paints its cut surface;
     /// otherwise the additive part that is most "inside" at p (smallest signed distance) wins.
     /// `None` means the sculpt's own material.
     pub fn mat_at(&self, p: Vec3, tol: f32) -> Option<usize> {
+        // paint volumes win (the last one listed on top)
         for part in self.parts.iter().rev() {
-            if part.op != Op::Add {
+            if part.op == Op::Paint && part.dist(p) < 0.0 {
+                return part.mat;
+            }
+        }
+        for part in self.parts.iter().rev() {
+            if part.op == Op::Sub || part.op == Op::Inter {
                 if let Some(m) = part.mat {
                     if part.dist(p).abs() < tol {
                         return Some(m);
@@ -296,14 +499,19 @@ impl Field {
         let mut bmin = Vec3::splat(f32::MAX);
         let mut bmax = Vec3::splat(f32::MIN);
         let mut kmax = 0.0f32;
+        let mut disp = 0.0f32;
         for p in &self.parts {
             kmax = kmax.max(p.k);
+            if p.op == Op::Displace {
+                disp += p.noise.as_ref().map_or(0.0, |n| n.amp);
+            }
             if p.op == Op::Add {
                 bmin = bmin.min(p.bmin);
                 bmax = bmax.max(p.bmax);
             }
         }
-        (bmin - Vec3::splat(kmax), bmax + Vec3::splat(kmax))
+        let g = self.noise.as_ref().map_or(0.0, |n| n.amp) + disp;
+        (bmin - Vec3::splat(kmax + g), bmax + Vec3::splat(kmax + g))
     }
 }
 
@@ -353,13 +561,27 @@ pub fn mesh_field(field: &Field, voxel: f32, refine: usize, target_tris: usize) 
     let (cx, cy, cz) = (nx - 1, ny - 1, nz - 1);
     let ci = |i: usize, j: usize, k: usize| i + j * cx + k * cx * cy;
 
-    // one vertex per surface cell
+    // One vertex per surface *patch* in each cell (not per cell): crossing edges are grouped the way
+    // marching cubes would connect them, so two sheets passing through one cell get two vertices
+    // and the mesh stays manifold. Ambiguous faces are decided by the sign of the face centre,
+    // which both neighbouring cells see identically.
     const EDGES: [(usize, usize); 12] = [
         (0, 1), (2, 3), (4, 5), (6, 7), // x edges
         (0, 2), (1, 3), (4, 6), (5, 7), // y edges
         (0, 4), (1, 5), (2, 6), (3, 7), // z edges
     ];
-    let cell_verts: Vec<Option<Vec3>> = (0..cx * cy * cz)
+    // cube faces as corner cycles
+    const FACES: [[usize; 4]; 6] = [[0, 2, 6, 4], [1, 3, 7, 5], [0, 1, 5, 4], [2, 3, 7, 6], [0, 1, 3, 2], [4, 5, 7, 6]];
+    fn edge_of(a: usize, b: usize) -> usize {
+        let (a, b) = (a.min(b), a.max(b));
+        EDGES.iter().position(|&e| e == (a, b)).unwrap()
+    }
+    struct CellPatches {
+        verts: Vec<Vec3>,
+        /// edge index -> patch (u8::MAX = no crossing)
+        edge_patch: [u8; 12],
+    }
+    let cells: Vec<Option<CellPatches>> = (0..cx * cy * cz)
         .into_par_iter()
         .map(|c| {
             let i = c % cx;
@@ -377,28 +599,87 @@ pub fn mesh_field(field: &Field, voxel: f32, refine: usize, target_tris: usize) 
             if inside == 0 || inside == 8 {
                 return None;
             }
-            let mut sum = Vec3::ZERO;
-            let mut cnt = 0.0;
-            for (a, b) in EDGES {
-                if (v[a] < 0.0) != (v[b] < 0.0) {
-                    let t = v[a] / (v[a] - v[b]);
-                    let pa = Vec3::new((a & 1) as f32, ((a >> 1) & 1) as f32, ((a >> 2) & 1) as f32);
-                    let pb = Vec3::new((b & 1) as f32, ((b >> 1) & 1) as f32, ((b >> 2) & 1) as f32);
-                    sum += pa + (pb - pa) * t;
-                    cnt += 1.0;
+            let ins = |c: usize| v[c] < 0.0;
+            let mut parent: [usize; 12] = std::array::from_fn(|x| x);
+            fn find(p: &mut [usize; 12], x: usize) -> usize {
+                let mut r = x;
+                while p[r] != r {
+                    r = p[r];
+                }
+                p[x] = r;
+                r
+            }
+            let mut join = |a: usize, b: usize| {
+                let (ra, rb) = (find(&mut parent, a), find(&mut parent, b));
+                if ra != rb {
+                    parent[ra] = rb;
+                }
+            };
+            for f in FACES {
+                let e: [usize; 4] = std::array::from_fn(|q| edge_of(f[q], f[(q + 1) % 4]));
+                let cross: Vec<usize> = (0..4).filter(|&q| ins(f[q]) != ins(f[(q + 1) % 4])).collect();
+                match cross.len() {
+                    2 => join(e[cross[0]], e[cross[1]]),
+                    4 => {
+                        let centre_inside = (v[f[0]] + v[f[1]] + v[f[2]] + v[f[3]]) < 0.0;
+                        // each corner of the minority side (the one that does not connect through
+                        // the centre) is cut off by its own curve: join the two edges around it
+                        for q in 0..4 {
+                            if ins(f[q]) != centre_inside {
+                                join(e[(q + 3) % 4], e[q]);
+                            }
+                        }
+                    }
+                    _ => {}
                 }
             }
-            Some(gp(i, j, k) + sum / cnt * vox)
+            let base = gp(i, j, k);
+            let mut edge_patch = [u8::MAX; 12];
+            let mut roots: Vec<usize> = Vec::new();
+            let mut sums: Vec<(Vec3, f32)> = Vec::new();
+            for (ei, &(a, b)) in EDGES.iter().enumerate() {
+                if ins(a) == ins(b) {
+                    continue;
+                }
+                let r = find(&mut parent, ei);
+                let slot = match roots.iter().position(|&x| x == r) {
+                    Some(s) => s,
+                    None => {
+                        roots.push(r);
+                        sums.push((Vec3::ZERO, 0.0));
+                        roots.len() - 1
+                    }
+                };
+                let t = v[a] / (v[a] - v[b]);
+                let pa = Vec3::new((a & 1) as f32, ((a >> 1) & 1) as f32, ((a >> 2) & 1) as f32);
+                let pb = Vec3::new((b & 1) as f32, ((b >> 1) & 1) as f32, ((b >> 2) & 1) as f32);
+                sums[slot].0 += pa + (pb - pa) * t;
+                sums[slot].1 += 1.0;
+                edge_patch[ei] = slot as u8;
+            }
+            Some(CellPatches { verts: sums.iter().map(|(s, n)| base + *s / *n * vox).collect(), edge_patch })
         })
         .collect();
-    let mut cell_index = vec![u32::MAX; cell_verts.len()];
+    let mut cell_base = vec![u32::MAX; cells.len()];
     let mut pos = Vec::new();
-    for (c, v) in cell_verts.iter().enumerate() {
-        if let Some(p) = v {
-            cell_index[c] = pos.len() as u32;
-            pos.push(*p);
+    for (c, v) in cells.iter().enumerate() {
+        if let Some(cp) = v {
+            cell_base[c] = pos.len() as u32;
+            pos.extend_from_slice(&cp.verts);
         }
     }
+    // vertex of cell `c` for the grid edge that is edge `e` of that cell
+    let vert = |c: usize, e: usize| -> u32 {
+        match &cells[c] {
+            Some(cp) if cp.edge_patch[e] != u8::MAX => cell_base[c] + cp.edge_patch[e] as u32,
+            _ => u32::MAX,
+        }
+    };
+    // cell-local edge ids for a grid edge seen from the four cells around it
+    // (corner of the grid point inside each cell -> edge along the axis)
+    let ex = [edge_of(6, 7), edge_of(4, 5), edge_of(0, 1), edge_of(2, 3)];
+    let ey = [edge_of(5, 7), edge_of(1, 3), edge_of(0, 2), edge_of(4, 6)];
+    let ez = [edge_of(3, 7), edge_of(2, 6), edge_of(0, 4), edge_of(1, 5)];
     // quads across sign-changing grid edges
     let mut quads: Vec<[u32; 4]> = Vec::new();
     let mut emit = |c: [u32; 4], inside_low: bool| {
@@ -416,7 +697,7 @@ pub fn mesh_field(field: &Field, voxel: f32, refine: usize, target_tris: usize) 
                     let v1 = vals[vi(i + 1, j, k)];
                     if (v0 < 0.0) != (v1 < 0.0) {
                         emit(
-                            [cell_index[ci(i, j - 1, k - 1)], cell_index[ci(i, j, k - 1)], cell_index[ci(i, j, k)], cell_index[ci(i, j - 1, k)]],
+                            [vert(ci(i, j - 1, k - 1), ex[0]), vert(ci(i, j, k - 1), ex[1]), vert(ci(i, j, k), ex[2]), vert(ci(i, j - 1, k), ex[3])],
                             v0 < 0.0,
                         );
                     }
@@ -426,7 +707,7 @@ pub fn mesh_field(field: &Field, voxel: f32, refine: usize, target_tris: usize) 
                     let v1 = vals[vi(i, j + 1, k)];
                     if (v0 < 0.0) != (v1 < 0.0) {
                         emit(
-                            [cell_index[ci(i - 1, j, k - 1)], cell_index[ci(i - 1, j, k)], cell_index[ci(i, j, k)], cell_index[ci(i, j, k - 1)]],
+                            [vert(ci(i - 1, j, k - 1), ey[0]), vert(ci(i - 1, j, k), ey[1]), vert(ci(i, j, k), ey[2]), vert(ci(i, j, k - 1), ey[3])],
                             v0 < 0.0,
                         );
                     }
@@ -436,7 +717,7 @@ pub fn mesh_field(field: &Field, voxel: f32, refine: usize, target_tris: usize) 
                     let v1 = vals[vi(i, j, k + 1)];
                     if (v0 < 0.0) != (v1 < 0.0) {
                         emit(
-                            [cell_index[ci(i - 1, j - 1, k)], cell_index[ci(i, j - 1, k)], cell_index[ci(i, j, k)], cell_index[ci(i - 1, j, k)]],
+                            [vert(ci(i - 1, j - 1, k), ez[0]), vert(ci(i, j - 1, k), ez[1]), vert(ci(i, j, k), ez[2]), vert(ci(i - 1, j, k), ez[3])],
                             v0 < 0.0,
                         );
                     }
@@ -482,6 +763,16 @@ pub fn mesh_field(field: &Field, voxel: f32, refine: usize, target_tris: usize) 
         let debug = std::env::var("FORGE_DEBUG").is_ok();
         if debug {
             eprintln!("pre-decimate: {}", crate::decimate::edge_stats(&m.idx));
+            let mut edges = std::collections::HashMap::new();
+            for t in m.idx.chunks_exact(3) {
+                for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+                    *edges.entry((a.min(b), a.max(b))).or_insert(0u32) += 1;
+                }
+            }
+            for ((a, _), c) in edges.iter().filter(|(_, c)| **c > 2).take(8) {
+                let p = m.pos[*a as usize];
+                eprintln!("  nonmanifold x{c} at {:.3} {:.3} {:.3} field {:.4}", p.x, p.y, p.z, field.eval(p));
+            }
         }
         let (p2, i2, kept) = crate::decimate::decimate(&m.pos, &m.idx, Some(&mats), target_tris);
         if debug {
@@ -602,12 +893,39 @@ mod tests {
             blend: 0.0,
             mat: None,
             mirror: None,
+            noise: None,
         }
+    }
+
+    fn edge_use(m: &Mesh) -> (usize, usize) {
+        let mut edges = std::collections::HashMap::new();
+        for t in m.idx.chunks_exact(3) {
+            for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+                *edges.entry((a.min(b), a.max(b))).or_insert(0u32) += 1;
+            }
+        }
+        (edges.values().filter(|&&c| c == 1).count(), edges.values().filter(|&&c| c > 2).count())
+    }
+
+    #[test]
+    fn thin_gaps_and_steep_noise_stay_manifold() {
+        // two spheres 0.3 voxel apart (one cell holds both sheets) and a steep ridged noise ball
+        let mut a = desc("sphere");
+        a.pos = [-0.503, 0.0, 0.0];
+        let mut b = desc("sphere");
+        b.pos = [0.503, 0.0, 0.0];
+        let mut n = desc("sphere");
+        n.pos = [0.0, 1.5, 0.0];
+        n.noise = Some(NoiseDesc { amp: 0.06, size: 0.25, kind: "ridged".into(), octaves: 4.0, seed: 1.0 });
+        let f = Field::from_desc(&[a, b, n], None).unwrap();
+        let (m, _, _) = mesh_field(&f, 0.02, 3, 0).unwrap();
+        let (open, nm) = edge_use(&m);
+        assert_eq!((open, nm), (0, 0), "open / non-manifold edges");
     }
 
     #[test]
     fn sphere_mesh_is_closed_and_outward() {
-        let f = Field::from_desc(&[desc("sphere")]).unwrap();
+        let f = Field::from_desc(&[desc("sphere")], None).unwrap();
         let (m, _, _) = mesh_field(&f, 0.02, 3, 0).unwrap();
         let vol: f32 = m
             .idx
@@ -624,10 +942,10 @@ mod tests {
     #[test]
     fn distances_are_sane() {
         for s in ["sphere", "ellipsoid", "box", "capsule", "cone", "torus", "cyl"] {
-            let f = Field::from_desc(&[desc(s)]).unwrap();
+            let f = Field::from_desc(&[desc(s)], None).unwrap();
             assert!(f.eval(Vec3::new(5.0, 5.0, 5.0)) > 1.0, "{s}");
         }
-        let f = Field::from_desc(&[desc("box")]).unwrap();
+        let f = Field::from_desc(&[desc("box")], None).unwrap();
         assert!((f.eval(Vec3::new(1.0, 0.0, 0.0)) - 0.5).abs() < 1e-5);
     }
 }

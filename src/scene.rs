@@ -147,6 +147,8 @@ pub enum Geo {
         refine: f32,
         #[serde(default)]
         tris: f32,
+        #[serde(default)]
+        noise: Option<NoiseDesc>,
     },
 }
 
@@ -196,4 +198,19 @@ pub struct SdfDesc {
     pub mat: Option<f32>,
     #[serde(default)]
     pub mirror: Option<String>,
+    #[serde(default)]
+    pub noise: Option<NoiseDesc>,
+}
+
+/// Surface displacement for sculpt parts (or a whole sculpt).
+#[derive(Deserialize, Debug, Clone)]
+pub struct NoiseDesc {
+    /// displacement amplitude (m)
+    pub amp: f32,
+    /// feature size (m)
+    pub size: f32,
+    /// "bumps" | "ridged" | "strands"
+    pub kind: String,
+    pub octaves: f32,
+    pub seed: f32,
 }

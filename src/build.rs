@@ -189,13 +189,13 @@ impl Ctx {
                 one(prims::tube(&p, radii, count(*seg, 3, "seg")?, *caps, count(*smooth, 0, "smooth")?))
             }
             Geo::Plane { size, div } => one(prims::plane(size[0], size[1], count(*div, 1, "div")?)),
-            Geo::Sculpt { voxel, parts, refine, tris } => {
+            Geo::Sculpt { voxel, parts, refine, tris, noise } => {
                 for (i, p) in parts.iter().enumerate() {
                     if let Some(m) = p.mat {
                         self.check_mat(m as usize, &format!("{path} part #{}", i + 1))?;
                     }
                 }
-                let field = sdf::Field::from_desc(parts).with_context(|| path.to_string())?;
+                let field = sdf::Field::from_desc(parts, noise.as_ref()).with_context(|| path.to_string())?;
                 let refine = if *refine > 0.0 { refine.round() as usize } else { 3 };
                 let (mesh, vmat, info) = sdf::mesh_field(&field, *voxel, refine, count(*tris, 0, "tris")?)?;
                 if let Some(n) = info.note {

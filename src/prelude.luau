@@ -473,7 +473,37 @@ end)
 
 -- ------------------------------------------------------------ sculpt (signed distance fields)
 
-local PART_COMMON = { at = true, rot = true, op = true, blend = true, mat = true, mirror = true }
+local PART_COMMON = { at = true, rot = true, op = true, blend = true, mat = true, mirror = true, noise = true }
+
+-- noise = 0.01 (amplitude, m) or { amp = 0.01, size = 0.05, kind = "bumps" | "ridged" | "strands", octaves = 3, seed = 0 }
+local function noise_desc(v, where)
+	if v == nil then
+		return nil
+	end
+	if isnum(v) then
+		v = { amp = v }
+	end
+	if type(v) ~= "table" then
+		fail(where .. " must be a number (amplitude) or { amp =, size =, kind =, octaves =, seed = }")
+	end
+	for k in pairs(v) do
+		if k ~= "amp" and k ~= "size" and k ~= "kind" and k ~= "octaves" and k ~= "seed" then
+			fail(where .. ": unknown key '" .. tostring(k) .. "' (amp, size, kind, octaves, seed)")
+		end
+	end
+	local amp = num(v.amp, nil, where .. ".amp", 0)
+	local kind = v.kind or "bumps"
+	if kind ~= "bumps" and kind ~= "ridged" and kind ~= "strands" then
+		fail(where .. ".kind must be 'bumps', 'ridged' or 'strands'")
+	end
+	return {
+		amp = amp,
+		size = num(v.size, math.max(amp * 4, 1e-4), where .. ".size", 1e-5),
+		kind = kind,
+		octaves = num(v.octaves, 3, where .. ".octaves", 1),
+		seed = num(v.seed, 0, where .. ".seed"),
+	}
+end
 
 local function part_ctor(shape, allowed, build)
 	return function(p)
@@ -493,7 +523,7 @@ local function part_ctor(shape, allowed, build)
 					table.sort(names)
 					fail(
 						"unknown parameter '" .. tostring(k) .. "' (allowed: " .. table.concat(names, ", ")
-							.. "; common: at, rot, op, blend, mat, mirror)"
+							.. "; common: at, rot, op, blend, mat, mirror, noise)"
 					)
 				end
 			end
@@ -502,11 +532,15 @@ local function part_ctor(shape, allowed, build)
 			part.pos = v3(p.at, 0, "at")
 			part.rot = v3(p.rot, 0, "rot")
 			part.op = p.op or "add"
-			if part.op ~= "add" and part.op ~= "sub" and part.op ~= "inter" then
-				fail("'op' must be 'add', 'sub' or 'inter'")
+			if part.op ~= "add" and part.op ~= "sub" and part.op ~= "inter" and part.op ~= "paint" then
+				fail("'op' must be 'add', 'sub', 'inter' or 'paint'")
+			end
+			if part.op == "paint" and p.mat == nil then
+				fail("op = 'paint' needs a mat (the colour it paints)")
 			end
 			part.blend = num(p.blend, 0, "blend", 0)
 			part.mat = matref(p.mat)
+			part.noise = noise_desc(p.noise, "noise")
 			if p.mirror ~= nil then
 				if p.mirror ~= "x" and p.mirror ~= "y" and p.mirror ~= "z" then
 					fail("'mirror' must be 'x', 'y' or 'z'")
@@ -523,6 +557,33 @@ local function part_ctor(shape, allowed, build)
 end
 
 S = {
+	-- S.noise{ amp =, size =, kind =, octaves =, seed =, at =, rot = }: displaces every part listed before it
+	noise = function(p)
+		if type(p) ~= "table" then
+			error("S.noise: expected a table, e.g. S.noise{ amp = 0.02, size = 0.1 }", 2)
+		end
+		local ok, res = pcall(function()
+			local nd = {}
+			for k, v in pairs(p) do
+				if k == "at" or k == "rot" then
+					-- placement of the noise pattern
+				elseif k == "amp" or k == "size" or k == "kind" or k == "octaves" or k == "seed" then
+					nd[k] = v
+				else
+					fail("unknown parameter '" .. tostring(k) .. "' (allowed: amp, size, kind, octaves, seed, at, rot)")
+				end
+			end
+			local n = noise_desc(nd, "noise")
+			if n.kind == "strands" then
+				fail("'strands' only works as a part's own noise (tufts grow from the part's centre)")
+			end
+			return { shape = "noise", op = "noise", pos = v3(p.at, 0, "at"), rot = v3(p.rot, 0, "rot"), blend = 0, noise = n }
+		end)
+		if not ok then
+			error("S.noise: " .. tostring(res), 2)
+		end
+		return res
+	end,
 	sphere = part_ctor("sphere", { r = true }, function(p)
 		return { r = num(p.r, nil, "r", 0) }
 	end),
@@ -546,7 +607,7 @@ S = {
 	end),
 }
 
-sculpt = ctor("sculpt", { voxel = true, parts = true, refine = true, tris = true }, function(p)
+sculpt = ctor("sculpt", { voxel = true, parts = true, refine = true, tris = true, noise = true }, function(p)
 	local parts = {}
 	local n = make_node(p, { kind = "group" }, parts)
 	if p.parts ~= nil then
@@ -561,7 +622,11 @@ sculpt = ctor("sculpt", { voxel = true, parts = true, refine = true, tris = true
 		parts = parts,
 		refine = num(p.refine, 3, "refine", 0),
 		tris = num(p.tris, 0, "tris", 0),
+		noise = noise_desc(p.noise, "noise"),
 	}
+	if n.geo.noise ~= nil and n.geo.noise.kind == "strands" then
+		fail("noise kind 'strands' only works on a part (tufts grow from the part's centre)")
+	end
 	return n
 end)
 

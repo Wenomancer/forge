@@ -61,11 +61,21 @@ sculpt{ voxel = 0.01, tris = 12000, mat = fur,
 ```
 Shapes: `S.sphere{r}`, `S.ellipsoid{r = {x,y,z}}`, `S.box{size, round}`, `S.capsule{a, b, r}`,
 `S.cone{a, b, r, r2}` (rounded cone: limbs, tails, horns), `S.cyl{a, b, r, round}`, `S.torus{R, r}`.
-Part options: `at`, `rot`, `op` = `"add"` | `"sub"` | `"inter"`, `blend` (smooth radius, m), `mat`, `mirror` = `"x"`.
+Part options: `at`, `rot`, `op` = `"add"` | `"sub"` | `"inter"` | `"paint"`, `blend` (smooth radius, m), `mat`,
+`mirror` = `"x"`, `noise`. A `paint` part does not change the shape: it colours the surface inside it (moss, patches,
+stripes, eye whites); give it `noise` for a ragged edge.
 Parts apply in order; the first must be `add`. `voxel` sets detail (smaller = finer, slower, more triangles).
 `tris` (0 = off) reduces the mesh to about that many triangles (quadric decimation, surface re-projected,
 colour borders kept): use 3000-15000 for game assets. `refine` (3) = surface projection steps.
-Per-part colours: the nearest `add` part wins; a `sub` part with `mat` paints the cut it makes.
+Per-part colours: `paint` parts first, then a `sub` part with `mat` paints its cut, then the nearest `add` part.
+
+Surface noise (`noise = 0.01` or a table): `amp` (m, how far the surface moves), `size` (m, feature size, default 4×amp),
+`kind` = `"bumps"` (lumps: skin, rock, dough), `"ridged"` (crests and cracks: rock, bark), `"strands"` (tufts pointing
+out from the part's centre: mane, fur collar, hair, bushes; part noise only), `octaves` (3), `seed`.
+- On a part: displaces that part. On the sculpt (`sculpt{ noise = ... }`): displaces the final shape.
+- `S.noise{ amp, size, kind, octaves, seed }` as a list entry displaces everything listed before it; cuts after it stay
+  clean (e.g. ridged noise, then a flat bottom cut).
+- Keep `size` ≥ 3 voxels; very steep noise (amp close to size) makes folds.
 
 ## Helpers
 - `mirror(node, "x")` → `{node, mirroredCopy}` (put it in a group). `leg_L` becomes `leg_R`.
