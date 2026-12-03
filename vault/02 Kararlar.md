@@ -20,4 +20,6 @@
 - 2026-12-03 — Kürek kemiği omzu yükseltmez, göğsü aralarına indirir: düz bacaklı hayvanlarda bile adım erişilebilir kalır.
 - 2026-12-03 — Bacak kesişmesi iki katmanlı: kapsül yalnız aday bulur, karar deforme derideki sarım sayısıyla verilir (eklem kıvrımı ≠ kesişme). Yanlış alarm veren kontrol sorun saklayan kontrol kadar zararlı.
 - 2026-12-03 — Piksel art: render 4x, blok kapsamasıyla sert piksel, tek ortak palet (titreme olmasın), koyu ton kontur; ditheri yok.
+- 2026-12-03 — Sprite gölgesi ayrı, daha dik bir ışıktan (0.22, 1, 0.3): uzun 3B gölgeyi sığdırmak modeli %40 küçültüyordu; kısa gölge + gerçek köşelere göre çerçeve modeli ~%13 küçültüyor, hiçbir şey kesilmiyor.
+- 2026-12-03 — Salınım eğrisi "önce yukarı, sonra ileri, en son aşağı": parmak yüksekliği salınımın %25-82'sinde kaldırmanın %60'ından aşağı inmiyor; ölçüm (glb_pose) eleştirmenin gözünü doğruladıktan sonra değiştirildi.
 
