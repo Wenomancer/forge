@@ -28,3 +28,10 @@
 
 - 2026-12-03 — Dik duruş iskelette kurulur: topuk yüksek (0,33 m), metatars neredeyse dik, leğen/omuz 5 cm yukarıda. Alçak ve patinin çok gerisindeki topuk her zaman "çömelme/sinsi yaklaşma" okunuyor; parametreyle (bob, head) düzeltilemez.
 - 2026-12-03 — Kuyruk zinciri: her kemik kendi segmentine dik eksende sallanır (sarkan segment Z, yatay segment Y etrafında). Eskiden hep Y etrafındaydı: sarkan kuyruk sallanmak yerine kendi etrafında dönüyordu, çubuk gibi görünmesinin bir nedeni buydu. Ölçü: uç ±9 cm, dalga uca 0,4 döngüde varıyor.
+
+- 2026-12-03 — **Yön (sahibin kararı): bilgi motorun içinde yaşar.**
+  - forge'un içinde hazır modeller ve aileler olacak: insan, hayvanlar, kuş, böcek, ağaç, arazi, su, silah, eşya, kıyafet, takı.
+  - Bir şey "sıfırdan" istendiğinde her seferinde anatomi araştırılıp sayılar elle verilmez.
+  - Ölçüler ve kurallar bir kez araştırılır. Kaynağıyla birlikte ailenin bilgi dosyasına yazılır ve üreticiye girer. Kütüphanede olmayan bir şey bir kez eklenir, sonra kalıcı olur.
+  - Kullanıcı dışarıdan model ekleyip düzenleyebilir, ama bu ikincil yol.
+  - Neden: aslan v6 → v8 elle ~40 dk sürdü ve kalite iki eleştiride de "arka plan hayvanı kabul edilir"de kaldı. Sahip yarım saati çok uzun buldu; hedef dakikalar.

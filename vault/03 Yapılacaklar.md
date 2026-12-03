@@ -1,9 +1,8 @@
 # Yapılacaklar
 
-## Sahibin onayını bekleyenler (sabah)
-- [ ] glb'yi Unity'de aç (aynı anda tek Unity kuralı; o gece ana oturumun ajanı kullanıyordu) — sandık animasyonları dahil
-- [ ] Khronos glTF validator (npx ile indirme gerektirir → kurulum onayı)
-- [ ] GitHub özel repo açılsın mı?
+## Şimdi
+- [ ] Araştırma raporu (AI 3D araçları, bulut/yerel, konumlandırma) → sahiple yön kararı. Karar gelmeden aile üreticisi yazılmaz.
+- [ ] (Karar sonrası) kedigiller ailesi: bilgi dosyası + `felid{ species }` üretici + akıllı malzeme; aslan v8 ilk ön ayar
 
 ## Sıradaki
 - [ ] Doku/renk atlası: UV'ler hazır; prosedürel doku bake (gürültü renkleri, ton geçişi) PNG olarak glb'ye
@@ -16,6 +15,8 @@
 - [ ] MCP sarmalayıcı (look/build/render araç olarak)
 
 ## Bitti
+- [x] 2026-12-03 GitHub private repo Wenomancer/forge; Khronos validator (0 hata/0 uyarı); Unity ayrı test projesi (glTFast, batchmode, mm uyumu)
+- [x] 2026-12-03 Uzak parça atlama (~7x), pişmiş AO, head_bob/head_sway (00f9be8); aslan v7 (26a76c3), v8 ara sürüm (6aba216)
 - [x] 2026-12-02 Motor iskeleti: Luau sahne, primitifler, glb, kontrol raporu, headless render, kontak sayfası, turntable
 - [x] 2026-12-03 Heykel renk hatası (göz çevresi siyah maske) düzeltildi
 - [x] 2026-12-03 QEM üçgen azaltma (`tris`), weld, malzeme sınırı bölme; aslan 167k → 12.9k üçgen, kapalı

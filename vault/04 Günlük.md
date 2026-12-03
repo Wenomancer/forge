@@ -40,3 +40,33 @@
   - Bağımsız eleştiri 4 (v5, kör brief, yalnız görseller). Karar aynen: **"background animal acceptable"** ("footfall timing and paw contacts are sound and the silhouette reads, but the rigid torso, straight 'pillar' legs and boot-shaped paws fall apart when the camera is close"). Okuma: "chunky, plush-toy male lion on a calm, upright 'proud stroll'". Sırasıyla sorunlar: (1) gövde hiç hareket etmiyor görünüyor (kürek/leğen yuvarlanması yok), (2) basan bacaklarda eklem açısı yok, düz sütun gibi, alt bacak incelmiyor, (3) çizme gibi uzun düz patiler, (4) kalça çok büyük ve en yüksek nokta; ağırlık önde olmalı, (5) kafa yüksek ve kilitli, (6) deri: dirsek topuzu, ön bacak arkasında koyu çukur, dizde çöküntü, kalkık topukta hacim kaybı, karın altında olası uyluk taşması, (7) yele karnabahar gibi topaklı, yanakta lekeli turuncu geçiş, (8) kuyruk yandan bakınca neredeyse kıpırdamıyor. İyi bulunanlar: hemen aslan okunuyor, yanal sıralı adım, ~2/3 basma, 1,2 sn döngü inandırıcı, kayma görünmüyor, ön salınımda bilek kıvrılıyor, arka salınımda topuk bükülüyor, dar iz, kesintisiz döngü.
   - Eleştirinin ölçüyle çeliştiği yerler (not, değişiklik yapılmadı): gövde hareketi var (bob 4 cm, yuvarlanma 4,5°, sapma 3,5°, kürek 5 cm) ama şerit boyutunda okunmuyor, yani görünür olması için genlik artırılmalı. Kuyruk yana sallanıyor (arkadan/üstten görünüyor), yukarı-aşağı yalnız 4°, o yüzden yandan durgun. Kafa: ana oturum "alçak ve önde" dedi, eleştirmen "yüksek ve kilitli" diyor. Sahibin kararı.
   - Tur bitti. Yeni iş başlatılmadı; sahibin yönü bekleniyor.
+- 2026-12-03 öğlen (sahip: "en kaliteli aslanı yap; bekleyen onayların hepsi tamam: Unity'de ayrı projede dene, Khronos validator indir, GitHub private repo"):
+  - **Onaylanan üç iş bitti (istek 10:22):**
+    - GitHub private repo `Wenomancer/forge`: ~1 dk.
+    - Khronos glTF-Validator (`tools/khronos`, npm 2.0.0-dev.3.10 sabit): ~2 dk.
+      - Bulduğu iki hata düzeltildi: skinli mesh artık sahne kökünde; kullanılmayan malzemeler atılıyor (08acd25).
+      - Bütün örnekler 0 hata, 0 uyarı.
+    - Unity: ayrı proje `~/desktop_local/TheDream/forge-unity-test` (glTFast 6.21) ve batchmode testi `tools/unity/ForgeGlbTest.cs`: ~2 dk.
+      - Aslanın patileri Unity'de forge'un ölçtüğüyle mm düzeyinde aynı yükseklikte.
+      - Tahminlerim 10 dk ve 30-45 dk'ydı; gerçekte çok daha kısa sürdü.
+  - **Motor (00f9be8):**
+    - Uzak parçaları atlama (kutu alt sınırı, kutu içinde -∞): aslan yapımı ~7x hızlandı.
+    - Pişmiş SDF ortam gölgesi: `sculpt{ ao = ... }`, köşe renklerine çarpılıyor.
+    - Yürüyüşte `head_bob` / `head_sway`.
+    - 25 test geçiyor.
+  - **Aslan v6 → v7 (26a76c3) → v8 (6aba216, ara sürüm), elle ~40 dk.**
+    - Bağımsız eleştiri 5 (v6): "background animal acceptable" (siluet 4, anatomi 3, kafa 3, yele 4, renk 4, yürüyüş 4).
+    - Bağımsız eleştiri 6 (v7, kör brief): "background animal acceptable" (3/2/2/2/2/2).
+      - En büyük sorun: "erimiş mum başlık" gibi yele.
+      - Ayrıca: küçük ve sivri kafa; yüz işaretleri görünmüyor; tek renk plastik gövde; tüp bacaklar; ağırlıksız yürüyüş.
+    - v8: daha büyük kafa, daha az ama kalın yele tutamları, koyu tepe, gövdede ince doku, büyük kuyruk püskülü.
+    - Sahibin yorumu: "hâlâ istediğim gibi değil, tek renk".
+  - **Sahibin yönü (02 Kararlar):**
+    - "Amacım motoru oluşturmak; aslan lazım olduğundan motor yapmıyoruz."
+    - Yarım saat çok uzun; hedef dakikalar.
+    - Bilgi motorun içinde olmalı (aileler, hazır modeller); kullanıcı model ekleyip düzenleyebilir.
+    - "Bu bir ürün olacak, para kazanacağız; profesyonelce yapalım."
+    - Kabullenip ilerlemeden önce araştırma istedi: mevcut AI 3D araçları nasıl çalışıyor, nerede iyiler, neyi örnek alırız, neyi daha iyi yaparız, bulut şart mı.
+  - **Araştırma başladı:**
+    - market-intel oturum 4, fırsat `forge-ai-3d-engine`.
+    - Dört paralel araştırmacı: ticari üreticiler; prosedürel/ajan + rig araçları; teknik durum; geliştirici şikayetleri.
