@@ -22,26 +22,31 @@ local P = params{
 	fur_red = { 0.5, 0, 1, "coat hue: 0 pale grey-tan, 1 red-gold" },
 	mane_dark = { 0.5, 0, 1, "mane colour: 0 golden, 1 black" },
 	belly_light = { 0.6, 0, 1, "lighter belly, chest and inner legs: 0 none" },
+	sat = { 0.5, 0.3, 1.2, "colour saturation of coat and mane: 0.3 greyish, 1 vivid" },
 }
--- colour helpers: every adjustment is the identity at its default, so the default lion keeps its colours
+-- colour helpers: every adjustment but sat is the identity at its default (sat 0.5 = the real lions' median coat chroma, learnt from photos)
 local function rgb(h)
 	return { tonumber(string.sub(h, 2, 3), 16) / 255, tonumber(string.sub(h, 4, 5), 16) / 255, tonumber(string.sub(h, 6, 7), 16) / 255 }
 end
 local function mix(a, b, t) return { a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t, a[3] + (b[3] - a[3]) * t } end
 local function clamp1(c) return { math.min(1, c[1]), math.min(1, c[2]), math.min(1, c[3]) } end
+local function desat(c)
+	local y = 0.2126 * c[1] + 0.7152 * c[2] + 0.0722 * c[3]
+	return clamp1(mix({ y, y, y }, c, P.sat))
+end
 local function coat(h)
 	local c, t = rgb(h), P.fur_red - 0.5
 	c = { c[1] * (1 + 0.25 * t), c[2] * (1 - 0.06 * t), c[3] * (1 - 0.5 * t) }
-	return clamp1({ c[1] * P.fur_light, c[2] * P.fur_light, c[3] * P.fur_light })
+	return desat({ c[1] * P.fur_light, c[2] * P.fur_light, c[3] * P.fur_light })
 end
 local function under(h)
 	local c, t = rgb(h), P.belly_light - 0.6
 	c = t >= 0 and mix(c, rgb("#f4ead6"), t / 0.4) or mix(c, coat("#ad7a40"), -t / 0.6)
-	return clamp1({ c[1] * P.fur_light, c[2] * P.fur_light, c[3] * P.fur_light })
+	return desat({ c[1] * P.fur_light, c[2] * P.fur_light, c[3] * P.fur_light })
 end
 local function mane_c(h)
 	local c, t = rgb(h), P.mane_dark - 0.5
-	return clamp1(t >= 0 and mix(c, rgb("#1a0f08"), 1.6 * t) or mix(c, rgb("#d9a55a"), -1.6 * t))
+	return desat(t >= 0 and mix(c, rgb("#1a0f08"), 1.6 * t) or mix(c, rgb("#d9a55a"), -1.6 * t))
 end
 local fur      = mat{ name = "fur", color = coat("#ad7a40"), rough = 0.85 }
 local fur_dark = mat{ name = "fur_dark", color = coat("#86592b"), rough = 0.85 }
