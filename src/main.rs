@@ -11,6 +11,7 @@ mod scene;
 mod script;
 mod sdf;
 mod sheet;
+mod uv;
 
 use anyhow::{Context, Result, anyhow, bail};
 use clap::{Parser, Subcommand};
@@ -36,7 +37,7 @@ enum Cmd {
         /// Comma-separated: front, back, side, otherside, top, bottom, iso, isoback
         #[arg(long, default_value = "front,side,top,iso")]
         views: String,
-        /// lit | clay | normals
+        /// lit | clay | normals | uv (checker)
         #[arg(long, default_value = "lit")]
         mode: String,
         /// Overlay triangle edges
@@ -152,7 +153,8 @@ fn mode_id(m: &str) -> Result<u32> {
         "lit" => 0,
         "clay" => 1,
         "normals" => 2,
-        o => bail!("unknown mode '{o}' (lit, clay, normals)"),
+        "uv" => 3,
+        o => bail!("unknown mode '{o}' (lit, clay, normals, uv)"),
     })
 }
 

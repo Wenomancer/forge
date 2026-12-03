@@ -256,6 +256,13 @@ impl Ctx {
                     sb.mesh.flatten();
                 }
             }
+            let uvm = match node.uv.as_deref() {
+                None => crate::uv::UvMode::Auto,
+                Some(u) => crate::uv::UvMode::parse(u).ok_or_else(|| anyhow::anyhow!("{path}: uv must be auto, box, cyl, sphere or none"))?,
+            };
+            for sb in &mut subs {
+                crate::uv::apply(&mut sb.mesh, uvm, node.uvscale.unwrap_or(1.0));
+            }
             self.parts.push(Part { name: name.clone(), path: path.clone(), kind, world, subs });
             Some(self.parts.len() - 1)
         };

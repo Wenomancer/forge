@@ -23,6 +23,8 @@ Conventions: meters, **Y up**, the asset's **front faces +Z**, ground is y = 0. 
 | `mat` | material from `mat{}` or a color (`"#aa7744"`, `"wood"`, `{r,g,b}`) — inherited by children |
 | `pivot` | `"center"` (default), `"bottom"` (bottom centre at the origin: easy stacking), `"top"`, `"bbox"` |
 | `flat` | `true` = faceted low-poly shading |
+| `uv` | texture coordinates: `"auto"` (default: the primitive's own UVs; sculpts get `"box"`), `"box"`, `"cyl"` (around local Y, seam at the back), `"sphere"`, `"none"` |
+| `uvscale` | metres per texture repeat (1): same value on every part = same texel density |
 | children | any node can hold child nodes in its list part: `box{ size = 1, sphere{ r = 0.1, at = {0, 0.6, 0} } }` |
 
 ## Materials
@@ -102,7 +104,7 @@ Check motion with `forge anim` (film strip + video); it warns when a pose goes b
 
 ## Commands
 ```
-forge look <scene> [--size 512] [--views front,side,top,iso] [--mode lit|clay|normals] [--wire]
+forge look <scene> [--size 512] [--views front,side,top,iso] [--mode lit|clay|normals|uv] [--wire]
 forge build <scene>          # out/<name>.glb + check report (JSON)
 forge check <scene>          # check report only
 forge render <scene> [--size 1600x1200] [--view iso|front|...] [--yaw 35 --pitch 20] [--zoom 1] [--mode] [--wire]
@@ -113,4 +115,6 @@ forge new <file.luau>        # template
 forge api                    # this text
 ```
 Views: front, back, side (+X), otherside (-X), top, bottom, iso, isoback.
-Clay mode shows back faces in magenta (inside-out or open geometry).
+Clay mode shows back faces in magenta (inside-out or open geometry). UV mode shows a checker (8 squares per
+repeat): squares should look square and the same size everywhere; parts without UVs are flat magenta.
+The check report says which parts have no UVs (`"uv"`).

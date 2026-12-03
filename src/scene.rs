@@ -82,6 +82,12 @@ pub struct Node {
     pub pivot: Option<String>,
     #[serde(default)]
     pub flat: bool,
+    /// "auto" (default) | "box" | "cyl" | "sphere" | "none"
+    #[serde(default)]
+    pub uv: Option<String>,
+    /// metres per texture repeat (default 1)
+    #[serde(default)]
+    pub uvscale: Option<f32>,
 }
 
 #[derive(Deserialize, Debug, Clone)]

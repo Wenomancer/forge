@@ -226,7 +226,7 @@ end
 
 local COMMON = {
 	name = true, at = true, rot = true, scale = true, align = true,
-	mat = true, pivot = true, flat = true, children = true,
+	mat = true, pivot = true, flat = true, children = true, uv = true, uvscale = true,
 }
 
 local function check_keys(p, allowed)
@@ -239,7 +239,7 @@ local function check_keys(p, allowed)
 			table.sort(names)
 			fail(
 				"unknown parameter '" .. k .. "' (allowed: " .. table.concat(names, ", ")
-					.. "; common: name, at, rot, scale, align, mat, pivot, flat)"
+					.. "; common: name, at, rot, scale, align, mat, pivot, flat, uv, uvscale)"
 			)
 		end
 	end
@@ -295,6 +295,15 @@ local function make_node(p, geo, parts)
 	end
 	if p.flat ~= nil then
 		n.flat = bool(p.flat, false, "flat")
+	end
+	if p.uv ~= nil then
+		if p.uv ~= "auto" and p.uv ~= "box" and p.uv ~= "cyl" and p.uv ~= "sphere" and p.uv ~= "none" then
+			fail("'uv' must be 'auto', 'box', 'cyl', 'sphere' or 'none'")
+		end
+		n.uv = p.uv
+	end
+	if p.uvscale ~= nil then
+		n.uvscale = num(p.uvscale, 1, "uvscale", 1e-4)
 	end
 	for i, c in ipairs(p) do
 		add_children(n.children, c, "child #" .. i, parts)

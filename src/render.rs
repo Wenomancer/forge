@@ -17,6 +17,7 @@ struct Vtx {
     emis: [f32; 3],
     bary: [f32; 3],
     kind: f32,
+    uv: [f32; 2],
 }
 
 #[repr(C)]
@@ -160,7 +161,7 @@ impl Renderer {
             step_mode: wgpu::VertexStepMode::Vertex,
             attributes: &wgpu::vertex_attr_array![
                 0 => Float32x3, 1 => Float32x3, 2 => Float32x3, 3 => Float32x2,
-                4 => Float32x3, 5 => Float32x3, 6 => Float32
+                4 => Float32x3, 5 => Float32x3, 6 => Float32, 7 => Float32x2
             ],
         };
         let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -260,6 +261,7 @@ impl Renderer {
                         emis,
                         bary: bary[k],
                         kind: 0.0,
+                        uv: if m.has_uv() { m.uv[i].to_array() } else { [-1e4, -1e4] },
                     });
                 }
             }
@@ -286,6 +288,7 @@ impl Renderer {
                 emis: [0.0; 3],
                 bary: [1.0, 1.0, 1.0],
                 kind: 1.0,
+                uv: [0.0, 0.0],
             });
         }
         let vbuf = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {

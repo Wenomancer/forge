@@ -28,6 +28,8 @@ pub struct Report {
     pub ground: String,
     pub warnings: Vec<String>,
     pub notes: Vec<String>,
+    /// "all parts" or the parts without texture coordinates
+    pub uv: String,
     pub part_list: Vec<PartReport>,
 }
 
@@ -174,6 +176,17 @@ pub fn check(b: &Built) -> Report {
     if part_list.len() > 60 {
         part_list.truncate(60);
     }
+    let no_uv: Vec<&str> = b
+        .parts
+        .iter()
+        .filter(|p| p.subs.iter().any(|s| !s.mesh.idx.is_empty() && !s.mesh.has_uv()))
+        .map(|p| p.path.as_str())
+        .collect();
+    let uv = if no_uv.is_empty() {
+        "all parts".to_string()
+    } else {
+        format!("missing on {}: {}", no_uv.len(), no_uv.iter().take(8).cloned().collect::<Vec<_>>().join(", "))
+    };
     Report {
         name: b.name.clone(),
         size_m: r3(size),
@@ -186,6 +199,7 @@ pub fn check(b: &Built) -> Report {
         ground,
         warnings,
         notes: b.notes.clone(),
+        uv,
         part_list,
     }
 }

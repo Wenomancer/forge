@@ -25,6 +25,7 @@ struct VIn {
     @location(4) emis: vec3<f32>,
     @location(5) bary: vec3<f32>,
     @location(6) kind: f32,
+    @location(7) uv: vec2<f32>,
 };
 
 struct VOut {
@@ -36,6 +37,7 @@ struct VOut {
     @location(4) emis: vec3<f32>,
     @location(5) bary: vec3<f32>,
     @location(6) kind: f32,
+    @location(7) uv: vec2<f32>,
 };
 
 @vertex
@@ -49,6 +51,7 @@ fn vs_main(v: VIn) -> VOut {
     o.emis = v.emis;
     o.bary = v.bary;
     o.kind = v.kind;
+    o.uv = v.uv;
     return o;
 }
 
@@ -171,7 +174,7 @@ fn fs_main(i: VOut, @builtin(front_facing) ff: bool) -> @location(0) vec4<f32> {
         n = -n;
     }
     let mode = u.p0.x;
-    if (mode > 1.5) {
+    if (mode > 1.5 && mode < 2.5) {
         var c = n * 0.5 + 0.5;
         c = mix(c, vec3<f32>(0.02), edge * 0.85 * u.p0.y);
         return vec4<f32>(c * c, 1.0);
@@ -180,7 +183,22 @@ fn fs_main(i: VOut, @builtin(front_facing) ff: bool) -> @location(0) vec4<f32> {
     var metal = i.mr.x;
     var rough = i.mr.y;
     var emis = i.emis;
-    if (mode > 0.5) {
+    if (mode > 2.5) {
+        // UV checker: 8 squares per texture repeat, tinted by the repeat's u (red) and v (green);
+        // parts without UVs show flat magenta
+        metal = 0.0;
+        rough = 0.6;
+        emis = vec3<f32>(0.0);
+        if (i.uv.x < -1000.0) {
+            base = vec3<f32>(0.8, 0.1, 0.6);
+        } else {
+            let q = floor(i.uv * 8.0);
+            let ck = fract((q.x + q.y) * 0.5) * 2.0;
+            let f = fract(i.uv);
+            base = mix(vec3<f32>(0.80, 0.80, 0.78), vec3<f32>(0.18, 0.18, 0.2), ck);
+            base = mix(base, vec3<f32>(f.x, f.y, 0.35), 0.35);
+        }
+    } else if (mode > 0.5) {
         base = vec3<f32>(0.55, 0.55, 0.56);
         metal = 0.0;
         rough = 0.55;
@@ -194,7 +212,7 @@ fn fs_main(i: VOut, @builtin(front_facing) ff: bool) -> @location(0) vec4<f32> {
     let f0 = mix(vec3<f32>(0.04), base, metal);
     c += base * (1.0 - metal) * env(n, 1.0) * 0.30;
     c += env(reflect(-v, n), rough) * env_brdf(f0, rough, nv) * 0.55;
-    if (!ff && mode > 0.5) {
+    if (!ff && mode > 0.5 && mode < 1.5) {
         // clay mode shows back faces in magenta: inside-out or open geometry
         c = mix(c, vec3<f32>(0.9, 0.1, 0.4), 0.6);
     }
