@@ -7,9 +7,8 @@
 
 ## Sıradaki
 - [ ] Doku/renk atlası: UV'ler hazır; prosedürel doku bake (gürültü renkleri, ton geçişi) PNG olarak glb'ye
-- [ ] Aslan yürüyüşü kalanlar (eleştiri 2-3): arka bacak hâlâ çömelik (diz/topuk ~90°) → iskelette topuğu yükselt, metatarsı dikleştir, leğeni 3-5 cm kaldır (heykel parçaları da değişir); kuyruk çubuk + menteşe gibi (dinlenme eğrisini yumuşat, 5 segment, bükülme dalgası); kürek kemiği yelenin altında görünmüyor; ön kalkışta dirsek çok geride (üst kol neredeyse yatay; kürek dönüşü/omuz geometrisi); 48 px'te S/N satırlarında adım okunmuyor
-- [ ] (isteğe bağlı) 4. bağımsız eleştiri v4 üzerinde
-- [ ] Deri: dirsek arkasında parlak çizgi, uzanırken omuz/göğüste düz yüzler, dizde topuz, göğüs altında gri leke (ön bacak geride iken), kıvrık pati hacim kaybediyor (bilekte yardımcı kemik ya da düzeltici şekil)
+- [ ] Aslan v6 (eleştiri 4'ten, sahip onaylarsa): gövde hareketini görünür yap (kürek kemiği sırttan 3-5 cm çıksın, leğen ±5° yuvarlanma/±4° sapma, göğüs ters yuvarlanma); basan bacaklarda eklem açıları (topuk ~130°, bilek/pastern 15° öne), alt bacağı %30 incelt; patileri %25 kısalt, yalnız parmak yastıkları bassın; ağırlığı öne al (kalçayı %20 küçült, omuz/üst kol kütlesi, böğür girintisi); kafa yüksekliği (ana oturum: alçak; eleştirmen: yüksek → sahibin kararı); kuyrukta yukarı-aşağı hareket + tutam savrulması; yele daha büyük, geriye akan tutamlar + temiz renk sınırı; 48 px'te S/N satırlarında adım okunmuyor
+- [ ] Deri: dirsek topuzu, ön bacak arkasında koyu çukur, dizde çöküntü, kalkık topukta hacim kaybı, karın altında olası uyluk taşması, uzanırken omuz/göğüste düz yüzler, kıvrık pati hacim kaybediyor (eklemde ağırlık yumuşatma, hacim koruyan skinning ya da düzeltici şekil)
 - [ ] Koşu/tırıs, dönüş, durma/kalkma, bekleme klipleri
 - [ ] İki ayaklı iskelet şablonu + yürüyüş (insan/goblin)
 - [ ] Deride eklem kıvrımları: dirsek/koltuk altı kendi içine katlanıyor (kontrol bunları bacak kesişmesinden ayırıyor ama görüntüde ince çizgi kalıyor) → eklem bölgesinde ağırlık yumuşatma
@@ -36,3 +35,4 @@
 - [x] 2026-12-03 Yürüyüş v2: 3B IK, hareketli gövde, kürek kemikleri, kıvrılan pati, gecikmeli kuyruk; derin doğrulamalı bacak kesişme kontrolü (967c832)
 - [x] 2026-12-03 Yürüyüş v3: patiler salınım boyunca havada, iniş yerinde süzülerek basma, arka itme, görünür gövde hareketi, kafa/kuyruk; sprite çerçevesi gölgeyi de sığdırıyor (e873b22)
 - [x] 2026-12-03 Yürüyüş v4: parmak yolu (sürtünme/damga yok), sabit kafa, salınım kontrolleri, daha akıllı kesişme doğrulaması (5cd7370)
+- [x] 2026-12-03 Yürüyüş v5: dik duruş (yüksek topuk, dik metatars), 7 kemikli zincir kuyruk; bağımsız eleştiri 4: "background animal acceptable" (c1229be)

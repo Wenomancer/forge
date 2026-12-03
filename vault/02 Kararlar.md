@@ -26,3 +26,5 @@
 - 2026-12-03 — Eleştirmenin ölçüleri motora girdi (sürtünme, fırlama, alçakta en hızlı, damga): aynı hata bir daha göze kalmadan yakalansın. Eşikler gövde boyuna göre (kök yüksekliğinin %5'i) ya da yer hızına göre.
 - 2026-12-03 — Kafa sabitlenir (boyun büker, kafa bakışını korur): kediler kafayı sabit tutar, omuzlar hareket eder.
 
+- 2026-12-03 — Dik duruş iskelette kurulur: topuk yüksek (0,33 m), metatars neredeyse dik, leğen/omuz 5 cm yukarıda. Alçak ve patinin çok gerisindeki topuk her zaman "çömelme/sinsi yaklaşma" okunuyor; parametreyle (bob, head) düzeltilemez.
+- 2026-12-03 — Kuyruk zinciri: her kemik kendi segmentine dik eksende sallanır (sarkan segment Z, yatay segment Y etrafında). Eskiden hep Y etrafındaydı: sarkan kuyruk sallanmak yerine kendi etrafında dönüyordu, çubuk gibi görünmesinin bir nedeni buydu. Ölçü: uç ±9 cm, dalga uca 0,4 döngüde varıyor.
