@@ -246,3 +246,14 @@
     - Bizim varsayılan %64,6; v2 + en iyi faz %67,6.
     - **Sonuç:** aslanın şekli gerçek aslanların içinde kalıyor. Siluet ölçüsü bireysel fark ve anlık poz yüzünden doymuş.
     - Bundan sonra kalite görünüşte (kürk, yele, yüz detayı, renk) aranmalı ve siluetle değil, görünüş benzerliği ve insan gözüyle ölçülmeli.
+- **2026-12-03 gece — renk ve kürk (görünüş):**
+  - **Renk:** 26 gerçek aslanın gövde rengi Lab'de ölçüldü: kroma ortancası 18 (yalnız ayar seti 17,7). Bizim aslan 39'du, yani iki kat doygun.
+    - Yeni `sat` ayarı, varsayılan 0,5 → kroma 18,9.
+    - 10 test fotoğrafında renk uzaklığı 0,237 → 0,159, DINOv2 0,370 → 0,355. Siluet aynı (52e079e).
+  - **Kürk (motor):** `sculpt{ fur = {...} }`. Yüzeye alana göre eşit dağılmış kısa kıl kartları, `comb` yönünde taranmış.
+    - Altındaki derinin rengini (boya + AO dahil) ve normalini alıyor, kemikle hareket ediyor, yere batmıyor.
+    - Kartlara gölgelendirme normali eklendi.
+    - İlk denemede kendi normaliyle koyu benekler yaptı; deri normaline geçince düzeldi.
+    - Aslan: 10.000 kart (`fur_n` ayarı), +51,6k üçgen. Khronos 0 hata / 0 uyarı (864cbb9).
+    - Dış hat (sırt, kuyruk, bacak) tüylü, böğürde ince kıl dokusu; plastik görünüm büyük ölçüde gitti.
+    - 256 px'lik test ölçümleri değişmedi: kürk yakın plan kalitesi, insan gözüyle değerlendirilir.

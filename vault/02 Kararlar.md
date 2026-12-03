@@ -50,3 +50,4 @@
 - 2026-12-03 — Adım boyu (`stride`) ayarı denendi ve çıkarıldı: duruşu değiştirmiyor. Bükük bacaklar iskeletin eklem yüksekliklerinden geliyor.
 - 2026-12-03 — **Siluet örtüşmesi doydu:** gerçek aslanlar birbirine ortalama %58 benziyor, bizimki %64,6. Aslanın şekli için silueti artırmaya çalışmak bırakıldı. Sıradaki kalite ölçütü görünüş: kürk, yele, yüz ve renk; DINOv2 benzerliği ve insan gözü.
 - 2026-12-03 — Varsayılanı fotoğraftan öğrenirken ayar seti ve test seti ayrı tutulur (`popfit.py` ayar setinde, `evaluate.py --set` test setinde). Test setinde ayarlanan sonuç kabul edilmez.
+- 2026-12-03 — Kürk kartları altlarındaki derinin normaliyle gölgelenir (yaygın oyun yöntemi). Kendi normalleriyle koyu benek yapıyorlardı. Kenardan görünüşte soluklaşma üçgenin kendi yönüne bakar.

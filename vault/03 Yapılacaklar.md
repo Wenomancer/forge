@@ -1,7 +1,8 @@
 # Yapılacaklar
 
 ## Şimdi
-- [ ] Görünüş kalitesi (siluet doydu): gövdeye kısa kürk kartları, yüz detayı, yelede daha ince tutam dokusu; görünüş benzerliği (DINOv2) + sahibin gözüyle ölçülür
+- [ ] Görünüş kalitesi (siluet doydu): yüz detayı (göz, burun, bıyık noktaları), yelede daha ince tutam dokusu, kürkte renk deseni (sırt koyu çizgi, bacak arkası); yüksek çözünürlükte görünüş ölçümü + sahibin gözü
+- [ ] Kürk için LOD: uzak kopyada `fur_n` düşük (oyun bütçesi); çimen/yosun örneği ile `fur`'u ikinci bir yüzeyde dene
 - [ ] Boy/uzunluk ölçeklenince yürüyüşte ayak kayıyor (`height=0.85 length=1.2` → 14 cm). walk{} hızı grup ölçeğini hesaba katmalı.
 - [ ] Yele: göğse inen kütle hâlâ az. Gerçek yeleler dirseğe kadar iniyor.
 - [ ] Kart dokusu türleri: `leaf`, `feather` (ağaç testi ve kuşlar için).
@@ -24,6 +25,7 @@
 - [ ] MCP sarmalayıcı (look/build/render araç olarak)
 
 ## Bitti
+- [x] 2026-12-03 gece renk fotoğraftan (`sat` 0,5) + motorda `fur` (kısa kürk kartları, deri normali) + aslan kürkü (52e079e, 864cbb9)
 - [x] 2026-12-03 akşam `walk{ rise }` + `stance` (ölçüldü, varsayılan 0), `ml/popfit.py` (fotoğraf kümesinden varsayılan öğrenme), ayar seti 16 foto, siluet tavanı ölçüldü (f4c92ef)
 - [x] 2026-12-03 Motora saç kartları (doku, saydamlık, MSAA kapsaması, gölge, glb MASK) (93dbb46); yele v9 kartlarla, çam ağacı katmanları düzeltildi (43d5090); muzzle/leg/depth/ruff ayarları; işe özel ışık ve kamera; veri v2/v3 + yeniden eğitim; gerçek test seti (10 foto) ve `ml/evaluate.py` (7e0cd36)
 - [x] 2026-12-03 ML döngüsü: SAM 2 kesme, CMA-ES fotoğraf uydurma, 2.000 aslanlık veri, resimden ayara modeli (R² 0,95–0,97 renk/kafa/yele), ağ tahmini + kısa arama (fd03d6d + bu commit); ücretsiz veri kaynakları notu
