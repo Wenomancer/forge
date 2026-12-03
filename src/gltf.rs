@@ -114,12 +114,30 @@ pub fn write_glb(b: &Built, path: &Path) -> Result<()> {
         }
     }
 
+    // A skinned mesh node goes to the scene root with no transform of its own (glTF ignores the
+    // transforms above it; its placement is already in the inverse bind matrices), so viewers that
+    // follow the spec and those that don't agree. Skinned nodes with children stay where they are.
     let mut nodes: Vec<Value> = Vec::new();
-    fn add_node(n: &ExNode, nodes: &mut Vec<Value>, part_mesh: &[Option<usize>], part_skin: &[Option<usize>]) -> usize {
+    let mut scene_roots: Vec<usize> = Vec::new();
+    fn add_node(
+        n: &ExNode,
+        nodes: &mut Vec<Value>,
+        roots: &mut Vec<usize>,
+        part_mesh: &[Option<usize>],
+        part_skin: &[Option<usize>],
+    ) -> usize {
         let idx = nodes.len();
         debug_assert_eq!(idx, n.id, "glTF node order must match ExNode ids");
         nodes.push(Value::Null);
         let mut v = json!({"name": n.name});
+        let skinned_leaf = n.children.is_empty() && matches!(n.part.map(|p| part_skin[p]), Some(Some(_)));
+        if skinned_leaf {
+            v["skin"] = json!(part_skin[n.part.unwrap()].unwrap());
+            v["mesh"] = json!(part_mesh[n.part.unwrap()].unwrap());
+            nodes[idx] = v;
+            roots.push(idx);
+            return usize::MAX;
+        }
         if n.t.length_squared() > 0.0 {
             v["translation"] = json!(n.t.to_array());
         }
@@ -135,14 +153,22 @@ pub fn write_glb(b: &Built, path: &Path) -> Result<()> {
         if let Some(Some(sk)) = n.part.map(|p| part_skin[p]) {
             v["skin"] = json!(sk);
         }
-        let kids: Vec<usize> = n.children.iter().map(|c| add_node(c, nodes, part_mesh, part_skin)).collect();
+        let kids: Vec<usize> = n
+            .children
+            .iter()
+            .map(|c| add_node(c, nodes, roots, part_mesh, part_skin))
+            .filter(|&k| k != usize::MAX)
+            .collect();
         if !kids.is_empty() {
             v["children"] = json!(kids);
         }
         nodes[idx] = v;
         idx
     }
-    let root = add_node(&b.root, &mut nodes, &part_mesh, &part_skin);
+    let root = add_node(&b.root, &mut nodes, &mut scene_roots, &part_mesh, &part_skin);
+    if root != usize::MAX {
+        scene_roots.insert(0, root);
+    }
 
     let mut animations: Vec<Value> = Vec::new();
     for c in &b.clips {
@@ -176,10 +202,24 @@ pub fn write_glb(b: &Built, path: &Path) -> Result<()> {
         animations.push(a);
     }
 
+    // keep only the materials a primitive uses (sculpt parts can fold several into vertex colours)
+    let mut mat_map: Vec<Option<usize>> = vec![None; b.mats.len()];
+    let mut used_mats: Vec<usize> = Vec::new();
+    for mesh in meshes.iter_mut() {
+        for prim in mesh["primitives"].as_array_mut().into_iter().flatten() {
+            if let Some(mi) = prim["material"].as_u64().map(|m| m as usize).filter(|&m| m < b.mats.len()) {
+                let ni = *mat_map[mi].get_or_insert_with(|| {
+                    used_mats.push(mi);
+                    used_mats.len() - 1
+                });
+                prim["material"] = json!(ni);
+            }
+        }
+    }
     let mut uses_strength = false;
-    let materials: Vec<Value> = b
-        .mats
+    let materials: Vec<Value> = used_mats
         .iter()
+        .map(|&mi| &b.mats[mi])
         .map(|m| {
             let mut v = json!({
                 "name": m.name,
@@ -206,13 +246,15 @@ pub fn write_glb(b: &Built, path: &Path) -> Result<()> {
     let mut doc = json!({
         "asset": {"version": "2.0", "generator": concat!("forge ", env!("CARGO_PKG_VERSION"))},
         "scene": 0,
-        "scenes": [{"name": b.name, "nodes": [root]}],
+        "scenes": [{"name": b.name, "nodes": scene_roots}],
         "nodes": nodes,
-        "materials": materials,
         "buffers": [{"byteLength": bin.data.len()}],
         "bufferViews": bin.views,
         "accessors": bin.accessors,
     });
+    if !materials.is_empty() {
+        doc["materials"] = json!(materials);
+    }
     if !meshes.is_empty() {
         doc["meshes"] = json!(meshes);
     }

@@ -1,0 +1,6 @@
+{
+  "name": "forge-khronos-validator",
+  "private": true,
+  "description": "Pinned official Khronos glTF-Validator (npm gltf-validator) for forge glb checks",
+  "dependencies": { "gltf-validator": "2.0.0-dev.3.10" }
+}
