@@ -966,6 +966,14 @@ pub fn mesh_field(field: &Field, voxel: f32, refine: usize, target_tris: usize) 
         });
     }
     let mut mats: Vec<Option<usize>> = m.pos.par_iter().map(|p| field.mat_at(*p, vox)).collect();
+    // a lower level of detail (`forge pack`): a fraction of what this sculpt has at full detail
+    let target_tris = match crate::build::tris_scale() {
+        Some(s) => {
+            let full = if target_tris > 0 { target_tris.min(m.tri_count()) } else { m.tri_count() };
+            ((full as f32 * s).round() as usize).max(32)
+        }
+        None => target_tris,
+    };
     if target_tris > 0 && m.tri_count() > target_tris {
         let debug = std::env::var("FORGE_DEBUG").is_ok();
         if debug {

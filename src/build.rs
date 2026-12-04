@@ -24,6 +24,21 @@ pub fn draft() -> Option<f32> {
     }
 }
 
+/// Lower levels of detail (`forge pack`): sculpt surfaces keep this fraction of their triangles and fur
+/// this fraction of its cards. Stored as f32 bits; 0 = full detail.
+static TRIS_SCALE: AtomicU32 = AtomicU32::new(0);
+
+pub fn set_tris_scale(f: Option<f32>) {
+    TRIS_SCALE.store(f.filter(|f| *f > 0.0 && *f < 1.0).map(|f| f.to_bits()).unwrap_or(0), Ordering::Relaxed);
+}
+
+pub fn tris_scale() -> Option<f32> {
+    match TRIS_SCALE.load(Ordering::Relaxed) {
+        0 => None,
+        b => Some(f32::from_bits(b)),
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Material {
     pub name: String,
@@ -226,6 +241,16 @@ struct PendingSkin {
     shift: Vec3,
 }
 
+/// A segment count at a lower level of detail (`forge pack`): triangles follow `tris_scale` when the count
+/// divides `dims` directions (1: a cylinder's sides, 2: a sphere's sides and rings); never below `lo` (or
+/// what the scene gave, if less), never above what it gave.
+fn lod(n: usize, dims: i32, lo: usize) -> usize {
+    match tris_scale() {
+        Some(s) => (((n as f32) * s.powf(1.0 / dims as f32)).round() as usize).max(lo.min(n)).min(n),
+        None => n,
+    }
+}
+
 /// A segment/division count, rounded and checked against its resource limit (crate::limits).
 fn count(x: f32, lo: usize, what: &str) -> Result<usize> {
     use crate::limits::*;
@@ -290,28 +315,33 @@ impl Ctx {
         let one = |mesh: Mesh| vec![Sub::new(mesh, mat)];
         Ok(match geo {
             Geo::Group => vec![],
-            Geo::Box { size, bevel, bseg } => one(prims::rbox(Vec3::from_array(*size), *bevel, count(*bseg, 1, "bseg")?)),
-            Geo::Cyl { r1, r2, h, seg, bevel, bseg } => {
-                one(prims::cyl(*r1, *r2, *h, count(*seg, 3, "seg")?, *bevel, count(*bseg, 1, "bseg")?))
-            }
-            Geo::Sphere { r, seg } => one(prims::sphere(*r, count(*seg, 6, "seg")?)),
-            Geo::Capsule { r, h, seg } => one(prims::capsule(*r, *h, count(*seg, 6, "seg")?)),
+            Geo::Box { size, bevel, bseg } => one(prims::rbox(Vec3::from_array(*size), *bevel, lod(count(*bseg, 1, "bseg")?, 2, 1))),
+            Geo::Cyl { r1, r2, h, seg, bevel, bseg } => one(prims::cyl(
+                *r1,
+                *r2,
+                *h,
+                lod(count(*seg, 3, "seg")?, 1, 6),
+                *bevel,
+                lod(count(*bseg, 1, "bseg")?, 2, 1),
+            )),
+            Geo::Sphere { r, seg } => one(prims::sphere(*r, lod(count(*seg, 6, "seg")?, 2, 8))),
+            Geo::Capsule { r, h, seg } => one(prims::capsule(*r, *h, lod(count(*seg, 6, "seg")?, 2, 8))),
             Geo::Torus { major, minor, seg, rseg } => {
-                one(prims::torus(*major, *minor, count(*seg, 3, "seg")?, count(*rseg, 3, "rseg")?))
+                one(prims::torus(*major, *minor, lod(count(*seg, 3, "seg")?, 2, 8), lod(count(*rseg, 3, "rseg")?, 2, 4)))
             }
             Geo::Lathe { pts, seg, smooth, closed } => {
                 let p: Vec<Vec2> = pts.iter().map(|q| Vec2::from_array(*q)).collect();
                 if p.len() < 2 {
                     bail!("{path}: lathe needs at least 2 points");
                 }
-                one(prims::lathe(&p, count(*seg, 3, "seg")?, *closed, *smooth))
+                one(prims::lathe(&p, lod(count(*seg, 3, "seg")?, 1, 6), *closed, *smooth))
             }
             Geo::Extrude { pts, depth, bevel, bseg, smooth } => {
                 let p: Vec<Vec2> = pts.iter().map(|q| Vec2::from_array(*q)).collect();
                 if p.len() < 3 {
                     bail!("{path}: extrude needs at least 3 points");
                 }
-                one(prims::extrude(&p, *depth, *bevel, count(*bseg, 1, "bseg")?, *smooth))
+                one(prims::extrude(&p, *depth, *bevel, lod(count(*bseg, 1, "bseg")?, 2, 1), *smooth))
             }
             Geo::Tube { path: pp, radii, seg, caps, smooth } => {
                 let p: Vec<Vec3> = pp.iter().map(|q| Vec3::from_array(*q)).collect();
@@ -321,7 +351,8 @@ impl Ctx {
                 if radii.len() != p.len() {
                     bail!("{path}: tube radii must have one value per path point");
                 }
-                one(prims::tube(&p, radii, count(*seg, 3, "seg")?, *caps, count(*smooth, 0, "smooth")?))
+                let smooth = count(*smooth, 0, "smooth")?;
+                one(prims::tube(&p, radii, lod(count(*seg, 3, "seg")?, 1, 4), *caps, lod(smooth, 1, 1)))
             }
             Geo::Plane { size, div } => one(prims::plane(size[0], size[1], count(*div, 1, "div")?)),
             Geo::Sculpt { voxel, parts, refine, tris, noise, ao, cards, fur, .. } => {
@@ -378,6 +409,10 @@ impl Ctx {
         let count = match draft() {
             Some(_) => (f.count / 6.0).ceil() as usize,
             None => f.count.round() as usize,
+        };
+        let count = match tris_scale() {
+            Some(s) => ((count as f32 * s).round() as usize).max(1),
+            None => count,
         };
         let cols: Vec<Vec3> = self.mats.iter().map(|m| m.color).collect();
         let cards = crate::fur::grow(mesh, vmat, mat, &|m| cols[m], &on, f, fm, cols[fm], count, path)?;

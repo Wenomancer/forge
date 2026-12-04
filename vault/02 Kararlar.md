@@ -63,4 +63,9 @@
 - 2026-12-04 — Bina üreticisinde balkon kapı ve pencerelerden önce planlanır; kapı gerekirse yana kayar, desteğe çarpan pencere bölmesi boş kalır. Sığmıyorsa sessizce bozuk ev değil, `E_CONSTRAINT` + öneri.
 - 2026-12-04 — Cephe bölme ve yüzeye yerleştirme şimdilik bina üreticisinin içinde; ikinci bir üretici (çit, taş duvar) ihtiyaç duyunca prelude'a genel operatör olarak çıkarılacak.
 - 2026-12-04 — `generate_collision` ve `lod_levels` adım 3'e kadar uyarı (soft); `max_triangles` ve `generate_uv` hard. Desteklenmeyen istek asla sessizce yok sayılmaz.
+- 2026-12-04 — **Alt LOD'lar varlığı daha az ayrıntıyla yeniden üreterek yapılır, QEM ile değil**: heykel/kürk/yuvarlak primitifler hedef oranında yeniden üretiliyor, sonra en ince ayrıntı sınıfları atılıyor. UV'ler kesin kalıyor (yeniden üretiliyor), cephe simetrisi korunuyor. Her seviye LOD0'a karşı ölçülüyor (siluet maske örtüşmesi ≥ 0,9); tutmayan hedef sessizce geçilmiyor (`met: false` + not).
+- 2026-12-04 — **Collision dışbükey parçalardan**: ince (< 0,25 m) parça yok; dışbükey parça kendi ağı; değilse uç nokta hull'u (≤ 124 üçgen), dolmuyorsa en uzun eksende bölme (≤ 8). Düğüm adı Godot `-convcolonly` (her biri statik convex şekil). Dinlenme pozunda.
+- 2026-12-04 — **Animasyonlu sert varlık çapa başına birleştirilir** (kök + hareket eden düğümler), klipler korunur; **iskeletli varlık olduğu gibi** yazılır (yalnız LOD0), kemik/ağırlık bozulmasın.
+- 2026-12-04 — `forge pack` varsayılanlarını sahnenin `constraints{}`'inden alır (yoksa 3 LOD + collision); paket istenen `lod_levels`/`generate_collision`'ı karşılayınca kısıt "ok" olur. `--draft` ile paket yapılmaz (teslim dosyası).
+- 2026-12-04 — Gerçek motor testi Godot 4.7.1 headless ile (`tools/godot_check.sh`, ~830 MB); Unity test projesi ağır olduğu için şimdilik değil.
 

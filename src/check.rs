@@ -257,14 +257,19 @@ fn requirements(c: &crate::ir::Constraints, tris: usize, no_uv: &[&str]) -> Vec<
         out.push(ConstraintResult { name: "generate_uv", hard: true, ok, detail });
     }
     if c.generate_collision {
-        out.push(ConstraintResult { name: "generate_collision", hard: false, ok: false, detail: "forge does not make collision proxies yet".into() });
+        out.push(ConstraintResult {
+            name: "generate_collision",
+            hard: false,
+            ok: false,
+            detail: "this export is the model only: `forge pack` makes the collision proxy".into(),
+        });
     }
     if c.lod_levels > 1 {
         out.push(ConstraintResult {
             name: "lod_levels",
             hard: false,
             ok: false,
-            detail: format!("{} levels asked; forge exports LOD0 only so far", c.lod_levels),
+            detail: format!("{} levels asked; this export is LOD0 only: `forge pack` makes the lower levels", c.lod_levels),
         });
     }
     out

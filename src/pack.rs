@@ -1,0 +1,1038 @@
+//! The game-ready pack (`forge pack`): the built asset as a folder a game can take as it is.
+//!
+//! - `<name>_LOD0.glb`: the parts merged by material into one node and one mesh with a primitive per
+//!   material, so draw calls = materials (the guide's house: 127 parts, 6 draw calls). An animated asset is
+//!   merged per anchor instead: the root and every node an animation moves keep a node, each with the parts
+//!   that move with it (the chest: 37 parts, 12 draw calls, its clips intact).
+//! - `<name>_LOD1.glb`, ...: each level aims at a fraction of LOD0's triangles. The asset is made again with
+//!   its sculpts, fur and round primitives at that share of their triangles (UVs made fresh, so kept); then
+//!   the thinnest details are dropped, a whole thickness class at a time so symmetric facades stay
+//!   symmetric. Every level's silhouette is measured against LOD0 (mask overlap from three views); a level
+//!   that would fall under `MIN_IOU` gets its last dropped class back.
+//! - `<name>_collision.glb`: convex pieces of the parts thick enough to stop a player (frames, timber and
+//!   railings get none); a convex part is its own piece, any other the hull of its extreme points, cut in
+//!   two along its longest side while it fills too little of its hull (a tree trunk with its branches); a
+//!   piece inside another one is left out. Nodes are named for Godot's `-convcolonly` import hint (each
+//!   becomes a static convex shape); elsewhere they are plain meshes. Pieces are in the rest pose.
+//! - `thumbnail.png`, `preview.png` (every level and the collision side by side), the source (the
+//!   normalized IR, or the scene), `asset.json` (metadata), `quality.json` (the full check report) and
+//!   `LICENSE.txt`.
+//!
+//! A skinned asset keeps its hierarchy (bones, weights): LOD0 is the built asset as it is, no lower levels.
+
+use crate::build::{Built, ExNode, Material, Part, Sub, Texture};
+use crate::mesh::Mesh;
+use crate::query::Solid;
+use crate::render::{self, Renderer};
+use anyhow::{Context, Result};
+use glam::{Mat3, Mat4, Quat, Vec2, Vec3};
+use image::RgbaImage;
+use serde_json::{Value, json};
+use std::path::Path;
+
+pub struct Opts {
+    /// levels of detail, LOD0 included
+    pub lods: usize,
+    /// triangle targets of LOD1, LOD2, ... as fractions of LOD0's triangles
+    pub ratios: Vec<f32>,
+    pub collision: bool,
+    /// recorded in asset.json and LICENSE.txt
+    pub license: Option<String>,
+}
+
+pub struct Source<'a> {
+    pub path: &'a Path,
+    pub text: &'a str,
+    /// set when the file is an IR document
+    pub ir: Option<&'a crate::ir::Ir>,
+    /// knob values from the command line (scenes only)
+    pub params: &'a serde_json::Map<String, Value>,
+}
+
+/// Thinnest part (m) that gets a collision piece: frames, timber and railing members are thinner.
+const COLLIDE_MIN: f32 = 0.25;
+/// A part's own mesh is its collision piece when it is convex and has at most this many triangles
+/// (Unity's convex mesh colliders take up to 255); otherwise its hull or convex pieces are.
+const HULL_MAX_TRIS: usize = 250;
+/// A non-convex part is cut into convex pieces while it fills less than this share of a piece ...
+const MIN_FILL: f32 = 0.6;
+/// ... at most this many cuts deep (8 pieces)
+const CUT_DEPTH: u32 = 3;
+/// grid points per side for the fill measure
+const FILL_GRID: usize = 6;
+/// Directions whose extreme points make a hull (at most 2 * 64 - 4 = 124 triangles).
+const HULL_DIRS: usize = 64;
+/// A piece this close to being inside another one (m) is left out.
+const INSIDE_TOL: f32 = 0.05;
+/// A lower level keeps at least this much of LOD0's silhouette (intersection over union of the masks).
+const MIN_IOU: f32 = 0.9;
+/// Details thicker than this (m, and than 6 % of the asset's largest size) are never dropped.
+const DROP_MAX: f32 = 0.5;
+const MASK: u32 = 160;
+const TILE: u32 = 420;
+const VIEWS: [&str; 3] = ["front", "side", "iso"];
+
+/// A part's thickness: the middle one of its three extents in its own frame (a window bar, a baluster,
+/// a beam: thin; a wall, a roof slab, a pane of glass: not).
+fn thickness(p: &Part) -> f32 {
+    let mut lo = Vec3::splat(f32::MAX);
+    let mut hi = Vec3::splat(f32::MIN);
+    for s in &p.subs {
+        if let Some((a, b)) = s.mesh.bounds() {
+            lo = lo.min(a);
+            hi = hi.max(b);
+        }
+    }
+    if lo.x > hi.x {
+        return 0.0;
+    }
+    let m = Mat3::from_mat4(p.world);
+    let e = hi - lo;
+    let mut d = [e.x * m.x_axis.length(), e.y * m.y_axis.length(), e.z * m.z_axis.length()];
+    d.sort_by(|a, b| a.total_cmp(b));
+    d[1]
+}
+
+fn part_tris(p: &Part) -> usize {
+    p.subs.iter().map(|s| s.mesh.tri_count()).sum()
+}
+
+fn textures(b: &Built) -> Vec<Texture> {
+    b.textures.iter().map(|t| Texture { name: t.name.clone(), w: t.w, h: t.h, rgba: t.rgba.clone(), cut: t.cut }).collect()
+}
+
+/// One mesh from several, attributes kept where any of them has them (missing ones padded neutral).
+fn concat(ms: &[Mesh]) -> Mesh {
+    let uv = ms.iter().any(|m| m.has_uv());
+    let col = ms.iter().any(|m| m.has_col());
+    let mut out = Mesh::default();
+    for m in ms {
+        let base = out.pos.len() as u32;
+        let n = m.pos.len();
+        out.pos.extend_from_slice(&m.pos);
+        if m.nrm.len() == n {
+            out.nrm.extend_from_slice(&m.nrm);
+        } else {
+            out.nrm.extend(std::iter::repeat_n(Vec3::Y, n));
+        }
+        if uv {
+            if m.has_uv() {
+                out.uv.extend_from_slice(&m.uv);
+            } else {
+                out.uv.extend(std::iter::repeat_n(Vec2::ZERO, n));
+            }
+        }
+        if col {
+            if m.has_col() {
+                out.col.extend_from_slice(&m.col);
+            } else {
+                out.col.extend(std::iter::repeat_n(Vec3::ONE, n));
+            }
+        }
+        out.idx.extend(m.idx.iter().map(|i| i + base));
+    }
+    out
+}
+
+/// A one-node asset: the kept parts in world space, one primitive per material (cards apart).
+fn merged(b: &Built, keep: &[bool], name: &str) -> Built {
+    let worlds = b.rest();
+    let mut keys: Vec<(usize, bool)> = Vec::new();
+    let mut groups: Vec<Vec<Mesh>> = Vec::new();
+    for (pi, p) in b.parts.iter().enumerate() {
+        if !keep[pi] {
+            continue;
+        }
+        for s in p.subs.iter().filter(|s| !s.mesh.idx.is_empty()) {
+            let k = (s.mat, s.card);
+            let i = match keys.iter().position(|x| *x == k) {
+                Some(i) => i,
+                None => {
+                    keys.push(k);
+                    groups.push(Vec::new());
+                    keys.len() - 1
+                }
+            };
+            groups[i].push(b.sub_world(pi, s, &worlds));
+        }
+    }
+    let subs: Vec<Sub> = keys
+        .iter()
+        .zip(&groups)
+        .map(|(&(mat, card), ms)| {
+            let mut s = Sub::new(concat(ms), mat);
+            s.card = card;
+            s
+        })
+        .collect();
+    single(b, name, vec![Part { name: name.to_string(), path: name.to_string(), kind: "merged", world: Mat4::IDENTITY, subs, skin: None }], false)
+}
+
+/// An animated (rigid) asset with its parts merged per anchor and material. The anchors are the root and
+/// every node an animation moves; a part joins its nearest anchor (itself or above) in that anchor's own
+/// frame. The nodes between the root and the moving ones stay, with their transforms; every other node goes.
+fn anchored(b: &Built, keep: &[bool], name: &str) -> Built {
+    use crate::build::{Channel, Clip};
+    use std::collections::{BTreeMap, HashMap, HashSet};
+    let moving: HashSet<usize> = b.clips.iter().flat_map(|c| c.channels.iter().map(|ch| ch.node)).collect();
+    // a node stays when it moves or something below it does
+    fn stays(n: &ExNode, moving: &HashSet<usize>, out: &mut [bool]) -> bool {
+        let mut s = moving.contains(&n.id);
+        for c in &n.children {
+            s |= stays(c, moving, out);
+        }
+        out[n.id] = s;
+        s
+    }
+    let mut stay = vec![false; b.node_rest.len()];
+    stays(&b.root, &moving, &mut stay);
+    stay[b.root.id] = true;
+    // each part's anchor
+    fn assign(n: &ExNode, anchor: usize, moving: &HashSet<usize>, out: &mut Vec<(usize, usize)>) {
+        let a = if moving.contains(&n.id) { n.id } else { anchor };
+        if let Some(p) = n.part {
+            out.push((a, p));
+        }
+        for c in &n.children {
+            assign(c, a, moving, out);
+        }
+    }
+    let mut owned = Vec::new();
+    assign(&b.root, b.root.id, &moving, &mut owned);
+    let worlds = b.rest();
+    let mut groups: BTreeMap<usize, Vec<((usize, bool), Vec<Mesh>)>> = BTreeMap::new();
+    for (a, pi) in owned {
+        if !keep[pi] {
+            continue;
+        }
+        let to_anchor = b.node_rest[a].inverse();
+        let g = groups.entry(a).or_default();
+        for s in b.parts[pi].subs.iter().filter(|s| !s.mesh.idx.is_empty()) {
+            let mut m = b.sub_world(pi, s, &worlds);
+            m.transform(&to_anchor);
+            let k = (s.mat, s.card);
+            match g.iter_mut().find(|(x, _)| *x == k) {
+                Some((_, v)) => v.push(m),
+                None => g.push((k, vec![m])),
+            }
+        }
+    }
+    struct Out<'a> {
+        b: &'a Built,
+        stay: Vec<bool>,
+        groups: BTreeMap<usize, Vec<((usize, bool), Vec<Mesh>)>>,
+        parts: Vec<Part>,
+        rest: Vec<Mat4>,
+        ids: HashMap<usize, usize>,
+    }
+    fn copy(n: &ExNode, o: &mut Out) -> ExNode {
+        let id = o.rest.len();
+        o.rest.push(o.b.node_rest[n.id]);
+        o.ids.insert(n.id, id);
+        let part = o.groups.remove(&n.id).map(|g| {
+            let subs = g
+                .into_iter()
+                .map(|((mat, card), ms)| {
+                    let mut s = Sub::new(concat(&ms), mat);
+                    s.card = card;
+                    s
+                })
+                .collect();
+            o.parts.push(Part { name: n.name.clone(), path: n.path.clone(), kind: "merged", world: o.b.node_rest[n.id], subs, skin: None });
+            o.parts.len() - 1
+        });
+        let kids: Vec<&ExNode> = n.children.iter().filter(|c| o.stay[c.id]).collect();
+        let children = kids.into_iter().map(|c| copy(c, o)).collect();
+        ExNode { id, name: n.name.clone(), path: n.path.clone(), align: n.align, t: n.t, r: n.r, s: n.s, part, bone: false, contact: n.contact, children }
+    }
+    let mut o = Out { b, stay, groups, parts: Vec::new(), rest: Vec::new(), ids: HashMap::new() };
+    let root = copy(&b.root, &mut o);
+    let clips = b
+        .clips
+        .iter()
+        .map(|c| Clip {
+            name: c.name.clone(),
+            length: c.length,
+            looping: c.looping,
+            speed: c.speed,
+            times: c.times.clone(),
+            channels: c
+                .channels
+                .iter()
+                .map(|ch| Channel { node: o.ids[&ch.node], node_name: ch.node_name.clone(), path: ch.path, vecs: ch.vecs.clone(), quats: ch.quats.clone() })
+                .collect(),
+        })
+        .collect();
+    Built {
+        name: name.to_string(),
+        parts: o.parts,
+        relations: Vec::new(),
+        constraints: None,
+        root,
+        mats: b.mats.clone(),
+        textures: textures(b),
+        notes: Vec::new(),
+        clips,
+        node_rest: o.rest,
+    }
+}
+
+/// A level of the pack: static assets as one node, animated ones per anchor.
+fn level(b: &Built, keep: &[bool], name: &str) -> Built {
+    if b.clips.is_empty() { merged(b, keep, name) } else { anchored(b, keep, name) }
+}
+
+/// A built asset from ready parts: one node per part under a root group, or the one part itself as the
+/// root unless `group`.
+fn single(b: &Built, name: &str, parts: Vec<Part>, group: bool) -> Built {
+    let node = |id: usize, name: &str, part: Option<usize>| ExNode {
+        id,
+        name: name.to_string(),
+        path: name.to_string(),
+        align: Quat::IDENTITY,
+        t: Vec3::ZERO,
+        r: Quat::IDENTITY,
+        s: Vec3::ONE,
+        part,
+        bone: false,
+        contact: false,
+        children: Vec::new(),
+    };
+    let root = if parts.len() == 1 && !group {
+        node(0, name, Some(0))
+    } else {
+        let mut r = node(0, name, None);
+        r.children = parts.iter().enumerate().map(|(i, p)| node(i + 1, &p.name, Some(i))).collect();
+        r
+    };
+    let nodes = if parts.len() == 1 && !group { 1 } else { parts.len() + 1 };
+    Built {
+        name: name.to_string(),
+        parts,
+        relations: Vec::new(),
+        constraints: None,
+        root,
+        mats: b.mats.clone(),
+        textures: textures(b),
+        notes: Vec::new(),
+        clips: Vec::new(),
+        node_rest: vec![Mat4::IDENTITY; nodes],
+    }
+}
+
+/// The asset from the three views on a transparent background, framed on `frame` (LOD0's bounds).
+fn views(rd: &Renderer, b: &Built, frame: (Vec3, Vec3)) -> Result<Vec<RgbaImage>> {
+    let sc = rd.upload_with(b, &b.rest(), Some(frame));
+    let o = render::Opts { mode: 0, wire: false, grid: false, exposure: 1.0, transparent: Some(0.0), light: None };
+    VIEWS
+        .iter()
+        .map(|v| {
+            let cam = render::named_view(v, frame.0, frame.1, 1.0)?.cam;
+            rd.render(&sc, &cam, MASK, MASK, &o)
+        })
+        .collect()
+}
+
+/// Silhouette: intersection over union of the covered pixels, the smallest over the views.
+fn iou(a: &[RgbaImage], b: &[RgbaImage]) -> f32 {
+    a.iter()
+        .zip(b)
+        .map(|(x, y)| {
+            let (mut i, mut u) = (0usize, 0usize);
+            for (p, q) in x.pixels().zip(y.pixels()) {
+                let (p, q) = (p[3] > 127, q[3] > 127);
+                i += (p && q) as usize;
+                u += (p || q) as usize;
+            }
+            if u == 0 { 1.0 } else { i as f32 / u as f32 }
+        })
+        .fold(1.0, f32::min)
+}
+
+/// Picture difference: mean colour difference (0..1) over the pixels either image covers, the largest over the views.
+fn look_diff(a: &[RgbaImage], b: &[RgbaImage]) -> f32 {
+    a.iter()
+        .zip(b)
+        .map(|(x, y)| {
+            let (mut sum, mut n) = (0.0f64, 0usize);
+            for (p, q) in x.pixels().zip(y.pixels()) {
+                if p[3] > 127 || q[3] > 127 {
+                    let c = |k: usize, px: &image::Rgba<u8>| px[k] as f64 * px[3] as f64 / 255.0;
+                    sum += (0..3).map(|k| (c(k, p) - c(k, q)).abs()).sum::<f64>() / (3.0 * 255.0);
+                    n += 1;
+                }
+            }
+            if n == 0 { 0.0 } else { (sum / n as f64) as f32 }
+        })
+        .fold(0.0, f32::max)
+}
+
+/// A preview tile: the 3/4 view on the studio background, framed on `frame`.
+fn tile(rd: &Renderer, b: &Built, frame: (Vec3, Vec3), mode: u32) -> Result<RgbaImage> {
+    let sc = rd.upload_with(b, &b.rest(), Some(frame));
+    let cam = render::named_view("iso", frame.0, frame.1, 1.0)?.cam;
+    let big = rd.render(&sc, &cam, 2 * TILE, 2 * TILE, &render::Opts { mode, wire: false, grid: true, exposure: 1.0, transparent: None, light: None })?;
+    Ok(image::imageops::resize(&big, TILE, TILE, image::imageops::FilterType::Triangle))
+}
+
+/// f32 as JSON in its shortest form (0.16, not 0.1599999964237213), rounded to `places`.
+fn num(x: f32, places: i32) -> Value {
+    let p = 10f64.powi(places);
+    json!(((x as f64) * p).round() / p)
+}
+
+/// The parts kept at a level: thickness classes dropped thinnest first until `target` triangles, none
+/// thicker than `max_drop`. Returns the keep flags and the thickness classes dropped, in order.
+fn drop_plan(b: &Built, target: usize, max_drop: f32) -> (Vec<bool>, Vec<Vec<usize>>) {
+    let th: Vec<f32> = b.parts.iter().map(thickness).collect();
+    let tris: Vec<usize> = b.parts.iter().map(part_tris).collect();
+    let mut total: usize = tris.iter().sum();
+    let mut order: Vec<usize> = (0..b.parts.len()).filter(|&i| tris[i] > 0).collect();
+    order.sort_by(|&a, &c| th[a].total_cmp(&th[c]).then(a.cmp(&c)));
+    let mut keep = vec![true; b.parts.len()];
+    let mut classes = Vec::new();
+    let mut i = 0;
+    while total > target && i < order.len() && th[order[i]] <= max_drop {
+        let t0 = th[order[i]];
+        let mut class = Vec::new();
+        while i < order.len() && th[order[i]] - t0 <= 0.001 {
+            class.push(order[i]);
+            i += 1;
+        }
+        // never the last parts standing
+        if class.len() == keep.iter().filter(|k| **k).count() {
+            break;
+        }
+        for &p in &class {
+            keep[p] = false;
+            total -= tris[p];
+        }
+        classes.push(class);
+    }
+    (keep, classes)
+}
+
+fn is_convex(m: &Mesh) -> bool {
+    let (lo, hi) = match m.bounds() {
+        Some(x) => x,
+        None => return false,
+    };
+    let eps = 1e-4 * (hi - lo).length() + 1e-6;
+    m.idx.chunks_exact(3).all(|t| {
+        let (a, b, c) = (m.pos[t[0] as usize], m.pos[t[1] as usize], m.pos[t[2] as usize]);
+        let n = (b - a).cross(c - a);
+        if n.length_squared() < 1e-20 {
+            return true;
+        }
+        let n = n.normalize();
+        m.pos.iter().all(|p| n.dot(*p - a) <= eps)
+    })
+}
+
+/// The box of a part in its own frame, placed in the world: 8 corners, 12 outward triangles.
+fn oriented_box(p: &Part) -> Mesh {
+    let mut lo = Vec3::splat(f32::MAX);
+    let mut hi = Vec3::splat(f32::MIN);
+    for s in p.subs.iter().filter(|s| !s.card) {
+        if let Some((a, b)) = s.mesh.bounds() {
+            lo = lo.min(a);
+            hi = hi.max(b);
+        }
+    }
+    let mut m = Mesh::default();
+    for k in 0..8 {
+        let c = Vec3::new(if k & 1 == 0 { lo.x } else { hi.x }, if k & 2 == 0 { lo.y } else { hi.y }, if k & 4 == 0 { lo.z } else { hi.z });
+        m.pos.push(p.world.transform_point3(c));
+        m.nrm.push(Vec3::Y);
+    }
+    // faces as corner quads (bit 0 = x, 1 = y, 2 = z), counter-clockwise seen from outside
+    for q in [[0, 4, 6, 2], [1, 3, 7, 5], [0, 1, 5, 4], [2, 6, 7, 3], [0, 2, 3, 1], [4, 5, 7, 6]] {
+        m.quad(q[0], q[1], q[2], q[3]);
+    }
+    if Mat3::from_mat4(p.world).determinant() < 0.0 {
+        m.flip_winding();
+    }
+    m
+}
+
+/// Directions for the hull's extreme points: a Fibonacci sphere.
+fn directions(n: usize) -> Vec<Vec3> {
+    let ga = std::f32::consts::PI * (3.0 - 5f32.sqrt());
+    (0..n)
+        .map(|i| {
+            let y = 1.0 - 2.0 * (i as f32 + 0.5) / n as f32;
+            let r = (1.0 - y * y).max(0.0).sqrt();
+            let a = ga * i as f32;
+            Vec3::new(r * a.cos(), y, r * a.sin())
+        })
+        .collect()
+}
+
+/// The convex hull of the points farthest along `HULL_DIRS` directions (every one of them is on the true
+/// hull, so the piece sits just inside the shape): a closed mesh, faces wound outward, at most
+/// 2 * HULL_DIRS - 4 triangles. None when the points are flat or too few.
+fn hull(points: &[Vec3]) -> Option<Mesh> {
+    use glam::DVec3;
+    let mut pts: Vec<DVec3> = Vec::new();
+    for d in directions(HULL_DIRS) {
+        let p = points.iter().copied().max_by(|a, b| d.dot(*a).total_cmp(&d.dot(*b)))?.as_dvec3();
+        if !pts.iter().any(|q| q.distance_squared(p) < 1e-12) {
+            pts.push(p);
+        }
+    }
+    let (lo, hi) = pts.iter().fold((DVec3::splat(f64::MAX), DVec3::splat(f64::MIN)), |(l, h), p| (l.min(*p), h.max(*p)));
+    let size = (hi - lo).length();
+    if pts.len() < 4 || size < 1e-6 {
+        return None;
+    }
+    // on a plane: closer than this (points made equal by the primitives are equal to ~1e-16)
+    let eps = 1e-9 * size;
+    // every supporting plane through three of the points, once per set of points on it
+    let mut faces: Vec<(DVec3, Vec<usize>)> = Vec::new();
+    let n = pts.len();
+    for i in 0..n {
+        for j in i + 1..n {
+            for k in j + 1..n {
+                let c = (pts[j] - pts[i]).cross(pts[k] - pts[i]);
+                if c.length() < 1e-9 * size * size {
+                    continue;
+                }
+                let nrm = c.normalize();
+                let d = nrm.dot(pts[i]);
+                let (mut above, mut below) = (false, false);
+                let mut on = Vec::new();
+                for (qi, q) in pts.iter().enumerate() {
+                    let s = nrm.dot(*q) - d;
+                    above |= s > eps;
+                    below |= s < -eps;
+                    if above && below {
+                        break;
+                    }
+                    if s.abs() <= eps {
+                        on.push(qi);
+                    }
+                }
+                if above && below {
+                    continue;
+                }
+                if !faces.iter().any(|(_, o)| *o == on) {
+                    faces.push((if above { -nrm } else { nrm }, on));
+                }
+            }
+        }
+    }
+    if faces.len() < 4 {
+        return None;
+    }
+    // each face: the corners of its points (counter-clockwise seen from outside), as a fan
+    let mut m = Mesh::default();
+    for (nn, on) in &faces {
+        let u = nn.any_orthonormal_vector();
+        let v = nn.cross(u);
+        let ring = corners(on.iter().map(|&q| (glam::DVec2::new(pts[q].dot(u), pts[q].dot(v)), pts[q])).collect(), 1e-12 * size * size);
+        if ring.len() < 3 {
+            continue;
+        }
+        let base = m.pos.len() as u32;
+        for q in &ring {
+            m.pos.push(q.as_vec3());
+            m.nrm.push(nn.as_vec3());
+        }
+        for t in 1..ring.len() - 1 {
+            m.idx.extend_from_slice(&[base, base + t as u32, base + t as u32 + 1]);
+        }
+    }
+    Some(m)
+}
+
+/// How much of a convex piece the shape fills: the share of a grid of points inside the piece that are
+/// inside the shape.
+fn fill(piece: &Mesh, shape: &Solid) -> f32 {
+    let Some((lo, hi)) = piece.bounds() else { return 1.0 };
+    let planes: Vec<(Vec3, f32)> = piece
+        .idx
+        .chunks_exact(3)
+        .filter_map(|t| {
+            let (a, b, c) = (piece.pos[t[0] as usize], piece.pos[t[1] as usize], piece.pos[t[2] as usize]);
+            let n = (b - a).cross(c - a);
+            (n.length_squared() > 1e-20).then(|| (n.normalize(), n.normalize().dot(a)))
+        })
+        .collect();
+    let g = FILL_GRID;
+    let (mut inside, mut solid) = (0usize, 0usize);
+    for i in 0..g {
+        for j in 0..g {
+            for k in 0..g {
+                let f = |n: usize| (n as f32 + 0.5) / g as f32;
+                let p = lo + (hi - lo) * Vec3::new(f(i), f(j), f(k));
+                if planes.iter().all(|(n, d)| n.dot(p) <= *d) {
+                    inside += 1;
+                    solid += shape.contains(p) as usize;
+                }
+            }
+        }
+    }
+    if inside < 8 { 1.0 } else { solid as f32 / inside as f32 }
+}
+
+/// Convex pieces that follow a shape (an approximate convex decomposition): the hull of `pts`, or, when
+/// the shape fills too little of it, the pieces of its two halves along the longest side (cut at the
+/// middle point, the halves overlapping a little so no gap opens), at most `depth` cuts deep.
+fn pieces(pts: &[Vec3], shape: &Solid, depth: u32) -> Vec<Mesh> {
+    let Some(h) = hull(pts) else { return Vec::new() };
+    if depth == 0 || pts.len() < 32 || fill(&h, shape) >= MIN_FILL {
+        return vec![h];
+    }
+    let (lo, hi) = pts.iter().fold((Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)), |(l, h), p| (l.min(*p), h.max(*p)));
+    let e = hi - lo;
+    let ax = if e.x >= e.y && e.x >= e.z { 0 } else if e.y >= e.z { 1 } else { 2 };
+    let mut c: Vec<f32> = pts.iter().map(|p| p[ax]).collect();
+    c.sort_by(|a, b| a.total_cmp(b));
+    let mid = c[c.len() / 2];
+    let lap = 0.02 * e[ax];
+    let a: Vec<Vec3> = pts.iter().copied().filter(|p| p[ax] <= mid + lap).collect();
+    let b: Vec<Vec3> = pts.iter().copied().filter(|p| p[ax] >= mid - lap).collect();
+    if a.len() == pts.len() || b.len() == pts.len() {
+        return vec![h];
+    }
+    let mut out = pieces(&a, shape, depth - 1);
+    out.extend(pieces(&b, shape, depth - 1));
+    out
+}
+
+/// The corners of a set of points in a plane (2D convex hull, Andrew's monotone chain), counter-clockwise;
+/// points inside or along an edge are left out.
+fn corners(mut p: Vec<(glam::DVec2, glam::DVec3)>, eps: f64) -> Vec<glam::DVec3> {
+    p.sort_by(|a, b| a.0.x.total_cmp(&b.0.x).then(a.0.y.total_cmp(&b.0.y)));
+    p.dedup_by(|a, b| a.0.distance_squared(b.0) < eps);
+    if p.len() < 3 {
+        return p.into_iter().map(|x| x.1).collect();
+    }
+    let turn = |o: glam::DVec2, a: glam::DVec2, b: glam::DVec2| (a - o).perp_dot(b - o);
+    let chain = |it: &mut dyn Iterator<Item = &(glam::DVec2, glam::DVec3)>| {
+        let mut h: Vec<(glam::DVec2, glam::DVec3)> = Vec::new();
+        for x in it {
+            while h.len() >= 2 && turn(h[h.len() - 2].0, h[h.len() - 1].0, x.0) <= eps {
+                h.pop();
+            }
+            h.push(*x);
+        }
+        h.pop();
+        h
+    };
+    let mut ring = chain(&mut p.iter());
+    ring.extend(chain(&mut p.iter().rev()));
+    ring.into_iter().map(|x| x.1).collect()
+}
+
+/// Is every point of `a` inside convex piece `b` (within `tol`)?
+fn inside(a: &Mesh, b: &Mesh, tol: f32) -> bool {
+    let planes: Vec<(Vec3, Vec3)> = b
+        .idx
+        .chunks_exact(3)
+        .filter_map(|t| {
+            let (p, q, r) = (b.pos[t[0] as usize], b.pos[t[1] as usize], b.pos[t[2] as usize]);
+            let n = (q - p).cross(r - p);
+            (n.length_squared() > 1e-20).then(|| (n.normalize(), p))
+        })
+        .collect();
+    !planes.is_empty() && a.pos.iter().all(|v| planes.iter().all(|(n, p)| n.dot(*v - *p) <= tol))
+}
+
+/// Convex collision pieces (world space), a description of each, and how many parts were too thin and how
+/// many pieces lay inside others.
+fn collision(b: &Built, name: &str) -> (Built, Vec<Value>, (usize, usize)) {
+    let worlds = b.rest();
+    let mut found: Vec<(usize, Mesh, &'static str, f32)> = Vec::new();
+    let mut thin = 0;
+    for (pi, p) in b.parts.iter().enumerate() {
+        if part_tris(p) == 0 {
+            continue;
+        }
+        let th = thickness(p);
+        if th < COLLIDE_MIN {
+            thin += 1;
+            continue;
+        }
+        let ms: Vec<Mesh> = p.subs.iter().filter(|s| !s.card && !s.mesh.idx.is_empty()).map(|s| b.sub_world(pi, s, &worlds)).collect();
+        let mut m = concat(&ms);
+        m.uv.clear();
+        m.col.clear();
+        m.weld(1e-4);
+        if m.idx.is_empty() {
+            continue;
+        }
+        let got: Vec<(Mesh, &'static str)> = if m.tri_count() <= HULL_MAX_TRIS && is_convex(&m) {
+            vec![(m, "own mesh")]
+        } else {
+            let shape = Solid::new([(m.pos.as_slice(), m.idx.as_slice())]);
+            let hs = pieces(&m.pos, &shape, CUT_DEPTH);
+            match hs.len() {
+                0 => vec![(oriented_box(p), "oriented box")],
+                1 => hs.into_iter().map(|h| (h, "convex hull")).collect(),
+                _ => hs.into_iter().map(|h| (h, "convex piece")).collect(),
+            }
+        };
+        for (piece, how) in got {
+            let vol = piece.bounds().map(|(lo, hi)| (hi - lo).x * (hi - lo).y * (hi - lo).z).unwrap_or(0.0);
+            found.push((pi, piece, how, vol));
+        }
+    }
+    let pieces = found;
+    // a piece inside a bigger one adds nothing
+    let boxes: Vec<(Vec3, Vec3)> = pieces.iter().map(|p| p.1.bounds().unwrap_or((Vec3::ZERO, Vec3::ZERO))).collect();
+    let within = |a: usize, b: usize| (boxes[a].0 - boxes[b].0).min_element() >= -INSIDE_TOL && (boxes[b].1 - boxes[a].1).min_element() >= -INSIDE_TOL;
+    let mut gone = vec![false; pieces.len()];
+    for i in 0..pieces.len() {
+        for j in 0..pieces.len() {
+            if i != j && !gone[j] && pieces[j].3 >= pieces[i].3 && within(i, j) && inside(&pieces[i].1, &pieces[j].1, INSIDE_TOL) {
+                gone[i] = true;
+                break;
+            }
+        }
+    }
+    let inner = gone.iter().filter(|g| **g).count();
+    let mut mats = b.mats.clone();
+    mats.push(Material {
+        name: "collision".into(),
+        color: Vec3::new(0.2, 0.6, 0.9),
+        metal: 0.0,
+        rough: 1.0,
+        emit: Vec3::ZERO,
+        glow: 1.0,
+        tex: None,
+        cut: None,
+        double: false,
+    });
+    let cm = mats.len() - 1;
+    let mut parts = Vec::new();
+    let mut info = Vec::new();
+    for (k, (pi, mut m, how, _)) in pieces.into_iter().enumerate().filter(|(k, _)| !gone[*k]).map(|(_, x)| x).enumerate() {
+        let tris = m.tri_count();
+        m.flatten();
+        let node = format!("{name}_col_{k:02}-convcolonly");
+        info.push(json!({ "node": node, "from": b.parts[pi].path, "shape": how, "tris": tris }));
+        parts.push(Part { name: node.clone(), path: node, kind: "collision", world: Mat4::IDENTITY, subs: vec![Sub::new(m, cm)], skin: None });
+    }
+    // a group even for one piece: the import hint is in the piece's node name
+    let mut out = single(b, &format!("{name}_collision"), parts, true);
+    out.mats = mats;
+    (out, info, (thin, inner))
+}
+
+/// The scene's collision and LOD requirements, judged on what this pack made (`check` alone can only say
+/// that a plain export lacks them).
+fn settle(report: &mut crate::check::Report, b: &Built, lods: &[Value], pieces: Option<usize>) {
+    let Some(c) = &b.constraints else { return };
+    let made = lods.len();
+    let tris: Vec<String> = lods.iter().map(|l| l["tris"].to_string()).collect();
+    for r in report.constraints.iter_mut() {
+        match r.name {
+            "generate_collision" => {
+                r.ok = pieces.is_some_and(|n| n > 0);
+                r.detail = match pieces {
+                    Some(0) => "no part is thick enough for a collision piece".into(),
+                    Some(n) => format!("{n} convex piece(s) in {}_collision.glb", b.name),
+                    None => "not made (--collision false)".into(),
+                };
+            }
+            "lod_levels" => {
+                r.ok = made == c.lod_levels as usize;
+                r.detail = format!("{} levels asked, {made} made ({} triangles)", c.lod_levels, tris.join(" / "));
+                if made == 1 && c.lod_levels > 1 && b.parts.iter().any(|p| p.skin.is_some()) {
+                    r.detail.push_str(": a skinned asset keeps its hierarchy at LOD0 only");
+                }
+            }
+            _ => {}
+        }
+    }
+    report.warnings.retain(|w| !w.starts_with("constraint generate_collision") && !w.starts_with("constraint lod_levels"));
+    for r in report.constraints.iter().filter(|r| !r.ok && matches!(r.name, "generate_collision" | "lod_levels")) {
+        report.warnings.push(format!("constraint {} (soft): {}", r.name, r.detail));
+    }
+}
+
+fn fnv1a64(bytes: &[u8]) -> u64 {
+    let mut h: u64 = 0xcbf29ce484222325;
+    for &x in bytes {
+        h ^= x as u64;
+        h = h.wrapping_mul(0x100000001b3);
+    }
+    h
+}
+
+fn glb_tris(b: &Built) -> usize {
+    b.parts.iter().map(part_tris).sum()
+}
+
+/// The asset made again with its tessellation scaled so that it lands near `target` triangles: first at
+/// `ratio`, then up to three corrections that model the triangles as a fixed part plus a part that scales
+/// (aiming 2 % under the target: segment counts are whole numbers).
+fn rebuild_to(rebuild: &dyn Fn(f32) -> Result<Built>, full: usize, ratio: f32, target: usize) -> Result<Built> {
+    let mut r = ratio;
+    let mut best = rebuild(r)?;
+    for _ in 0..3 {
+        let t = glb_tris(&best);
+        if t <= target || t >= full {
+            break;
+        }
+        let scales = (full - t) as f32 / (1.0 - r);
+        let fixed = full as f32 - scales;
+        let r2 = ((0.98 * target as f32 - fixed) / scales).clamp(ratio * 0.5, r * 0.98);
+        if r2 >= r {
+            break;
+        }
+        let next = rebuild(r2)?;
+        if glb_tris(&next) >= t {
+            break;
+        }
+        r = r2;
+        best = next;
+    }
+    Ok(best)
+}
+
+/// Primitives in the exported file (one draw call each).
+fn draw_calls(b: &Built) -> usize {
+    b.parts.iter().map(|p| p.subs.iter().filter(|s| !s.mesh.idx.is_empty()).count()).sum()
+}
+
+/// Write the pack into `dir` (created, our own earlier files in it replaced). `rebuild(f)` builds the
+/// asset again with sculpts and fur at fraction `f` of their detail.
+pub fn pack(
+    b: &Built,
+    report: &mut crate::check::Report,
+    src: &Source,
+    dir: &Path,
+    o: &Opts,
+    rebuild: &dyn Fn(f32) -> Result<Built>,
+) -> Result<Value> {
+    let name = b.name.clone();
+    std::fs::create_dir_all(dir).with_context(|| format!("create {}", dir.display()))?;
+    for e in std::fs::read_dir(dir)?.flatten() {
+        let f = e.file_name().to_string_lossy().to_string();
+        if f.starts_with(&format!("{name}_LOD")) && f.ends_with(".glb") || f == format!("{name}_collision.glb") {
+            std::fs::remove_file(e.path()).ok();
+        }
+    }
+    let rd = Renderer::new()?;
+    let skinned = b.parts.iter().any(|p| p.skin.is_some());
+    let mut lods = Vec::new();
+    let mut notes = Vec::new();
+    let mut tiles: Vec<(RgbaImage, String)> = Vec::new();
+    let lod0 = if skinned {
+        notes.push("skinned: LOD0 keeps the built hierarchy (bones, skin weights); no merge, no lower levels".to_string());
+        None
+    } else {
+        Some(level(b, &vec![true; b.parts.len()], &format!("{name}_LOD0")))
+    };
+    let first = lod0.as_ref().unwrap_or(b);
+    crate::gltf::write_glb(first, &dir.join(format!("{name}_LOD0.glb")))?;
+    let tris0 = glb_tris(first);
+    let frame = {
+        let s = rd.upload(first);
+        (s.bmin, s.bmax)
+    };
+    tiles.push((tile(&rd, first, frame, 0)?, format!("LOD0 {tris0} tris {} draws", draw_calls(first))));
+    lods.push(json!({ "file": format!("{name}_LOD0.glb"), "tris": tris0, "draw_calls": draw_calls(first) }));
+    if let Some(l0) = &lod0 {
+        let v0 = views(&rd, l0, frame)?;
+        let size = frame.1 - frame.0;
+        let max_drop = DROP_MAX.min(0.06 * size.max_element());
+        // until a rebuild shows that nothing in this asset is tessellated finer at full detail
+        let mut scalable = true;
+        for k in 1..o.lods {
+            let ratio = o.ratios.get(k - 1).copied().unwrap_or_else(|| 0.5f32.powi(k as i32));
+            let target = ((tris0 as f32) * ratio).round() as usize;
+            // sculpts, fur and round primitives are made again with fewer triangles; then thin details go
+            let mut owned = None;
+            if scalable {
+                let r = rebuild_to(rebuild, tris0, ratio, target)?;
+                if glb_tris(&r) < tris0 {
+                    owned = Some(r);
+                } else {
+                    scalable = false;
+                }
+            }
+            let bk: &Built = owned.as_ref().unwrap_or(b);
+            let (mut keep, mut classes) = drop_plan(bk, target, max_drop);
+            let lname = format!("{name}_LOD{k}");
+            let mut lb = level(bk, &keep, &lname);
+            let mut lv = views(&rd, &lb, frame)?;
+            let mut sil = iou(&v0, &lv);
+            // give details back while the silhouette suffers
+            while sil < MIN_IOU {
+                let Some(c) = classes.pop() else { break };
+                for p in c {
+                    keep[p] = true;
+                }
+                lb = level(bk, &keep, &lname);
+                lv = views(&rd, &lb, frame)?;
+                sil = iou(&v0, &lv);
+            }
+            let tris = glb_tris(&lb);
+            let file = format!("{lname}.glb");
+            crate::gltf::write_glb(&lb, &dir.join(&file))?;
+            let dropped = keep.iter().filter(|k| !**k).count();
+            let mut l = json!({
+                "file": file, "tris": tris, "target": target, "met": tris <= target, "draw_calls": draw_calls(&lb),
+                "silhouette": num(sil, 3), "picture_diff": num(look_diff(&v0, &lv), 3), "parts_dropped": dropped,
+            });
+            if dropped > 0 {
+                let thinnest_kept = bk.parts.iter().zip(&keep).filter(|(p, k)| **k && part_tris(p) > 0).map(|(p, _)| thickness(p)).fold(f32::MAX, f32::min);
+                l["details_dropped_below_m"] = num(thinnest_kept, 3);
+            }
+            if tris > target {
+                notes.push(format!("LOD{k}: {tris} triangles, over its target {target}: nothing thinner than {max_drop:.2} m left to drop without losing the silhouette"));
+            }
+            tiles.push((tile(&rd, &lb, frame, 0)?, format!("LOD{k} {tris} tris {} draws", draw_calls(&lb))));
+            lods.push(l);
+        }
+    }
+    // collision proxy
+    let col = if o.collision {
+        let (cb, pieces, (thin, inner)) = collision(b, &name);
+        let file = if pieces.is_empty() {
+            notes.push(format!("no collision file: no part is {COLLIDE_MIN} m thick or more"));
+            Value::Null
+        } else {
+            let file = format!("{name}_collision.glb");
+            crate::gltf::write_glb(&cb, &dir.join(&file))?;
+            tiles.push((tile(&rd, &cb, frame, 0)?, format!("collision {} convex pieces", pieces.len())));
+            json!(file)
+        };
+        Some(json!({
+            "file": file, "pieces": pieces.len(), "tris": pieces.iter().map(|p| p["tris"].as_u64().unwrap_or(0)).sum::<u64>(),
+            "naming": "Godot: '-convcolonly' makes each node a static convex shape on import; other engines: add a convex mesh collider per node",
+            "parts_too_thin": thin, "pieces_inside_others": inner,
+            "rule": format!("parts thinner than {COLLIDE_MIN} m (frames, timber, railings) get none; a piece inside another is left out"),
+            "list": pieces,
+        }))
+    } else {
+        None
+    };
+    // thumbnail: the 3/4 view, transparent, soft shadow
+    let sc = rd.upload(first);
+    let cam = render::named_view("iso", sc.bmin, sc.bmax, 1.0)?.cam;
+    let big = rd.render(&sc, &cam, 1024, 1024, &render::Opts { mode: 0, wire: false, grid: false, exposure: 1.0, transparent: Some(0.35), light: None })?;
+    image::imageops::resize(&big, 512, 512, image::imageops::FilterType::Triangle).save(dir.join("thumbnail.png"))?;
+    // every level and the collision proxy side by side, for a person to look at
+    let footer = vec![format!("{name}: {} level(s) of detail{}", lods.len(), if o.collision { " + collision proxy" } else { "" })];
+    crate::sheet::compose(&tiles, tiles.len() as u32, &footer).save(dir.join("preview.png"))?;
+    settle(report, b, &lods, col.as_ref().map(|c| c["pieces"].as_u64().unwrap_or(0) as usize));
+    // the source, the quality report, the license
+    let (src_file, src_kind) = match src.ir {
+        Some(ir) => {
+            std::fs::write(dir.join(format!("{name}.ir.json")), serde_json::to_string_pretty(ir)? + "\n")?;
+            (format!("{name}.ir.json"), "ir")
+        }
+        None => {
+            std::fs::write(dir.join(format!("{name}.luau")), src.text)?;
+            (format!("{name}.luau"), "luau")
+        }
+    };
+    std::fs::write(dir.join("quality.json"), serde_json::to_string_pretty(report)? + "\n")?;
+    // the report as serde writes it: f32 in its shortest form
+    let rv: Value = serde_json::from_str(&serde_json::to_string(report)?)?;
+    let license = o.license.clone().unwrap_or_else(|| "No license chosen: all rights reserved by the asset's owner.".into());
+    let origin = src.path.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+    std::fs::write(
+        dir.join("LICENSE.txt"),
+        format!(
+            "{license}\n\nAsset: {name}\nMade with forge {} from {origin} (procedural: no third-party models, textures or scans).\n",
+            env!("CARGO_PKG_VERSION")
+        ),
+    )?;
+    let rels = &report.relations;
+    let mut meta = json!({
+        "pack": "forge-pack/1",
+        "asset": name,
+        "made_with": format!("forge {}", env!("CARGO_PKG_VERSION")),
+        "source": {
+            "file": src_file, "kind": src_kind, "from": origin, "fnv1a64": format!("{:016x}", fnv1a64(src.text.as_bytes())),
+        },
+        "units": "meters", "up": "+Y", "front": "+Z", "origin": "as authored (ground at y = 0)",
+        "size_m": rv["size_m"], "min": rv["min"], "max": rv["max"],
+        "materials": report.materials,
+        "textures_embedded": b.textures.len(),
+        "lods": lods,
+        "thumbnail": "thumbnail.png",
+        "preview": "preview.png",
+        "quality": {
+            "file": "quality.json",
+            "support": report.support,
+            "relations": format!("{}/{} hold", rels.iter().filter(|r| r.ok).count(), rels.len()),
+            "constraints": report.constraints.iter().map(|c| json!({ "name": c.name, "ok": c.ok, "detail": c.detail })).collect::<Vec<_>>(),
+            "warnings": report.warnings.len(),
+            "uv": report.uv,
+        },
+        "license": license,
+    });
+    if let Some(ir) = src.ir {
+        meta["source"]["generator"] = json!(ir.generator);
+        meta["source"]["seed"] = json!(ir.seed);
+        meta["source"]["schema_version"] = json!(ir.schema_version);
+    }
+    if !src.params.is_empty() {
+        meta["source"]["params"] = json!(src.params);
+    }
+    if let Some(c) = col {
+        meta["collision"] = c;
+    }
+    if !notes.is_empty() {
+        meta["notes"] = json!(notes);
+    }
+    std::fs::write(dir.join("asset.json"), serde_json::to_string_pretty(&meta)? + "\n")?;
+    Ok(meta)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every edge used once in each direction (closed, consistently wound) and the enclosed volume.
+    fn closed_volume(m: &Mesh) -> (bool, f32) {
+        let mut edges = std::collections::HashMap::new();
+        let key = |p: Vec3| ((p.x * 1e4).round() as i64, (p.y * 1e4).round() as i64, (p.z * 1e4).round() as i64);
+        let mut vol = 0.0;
+        for t in m.idx.chunks_exact(3) {
+            let (a, b, c) = (m.pos[t[0] as usize], m.pos[t[1] as usize], m.pos[t[2] as usize]);
+            vol += a.dot(b.cross(c)) / 6.0;
+            for (x, y) in [(a, b), (b, c), (c, a)] {
+                *edges.entry((key(x), key(y))).or_insert(0) += 1;
+            }
+        }
+        let closed = edges.iter().all(|(&(x, y), &n)| n == 1 && edges.get(&(y, x)) == Some(&1));
+        (closed, vol)
+    }
+
+    #[test]
+    fn a_hull_is_closed_wound_outward_and_hugs_the_shape() {
+        // a box: its 8 corners, 12 triangles, its own volume
+        let cube = crate::prims::rbox(Vec3::new(2.0, 1.0, 0.5), 0.0, 1);
+        let h = hull(&cube.pos).unwrap();
+        assert_eq!(h.tri_count(), 12);
+        let (closed, vol) = closed_volume(&h);
+        assert!(closed);
+        assert!((vol - 1.0).abs() < 1e-4, "{vol}");
+        // a fine sphere: a closed piece within Unity's 255-triangle limit, inside the sphere, most of its volume
+        let s = crate::prims::sphere(1.0, 48);
+        let h = hull(&s.pos).unwrap();
+        assert!(h.tri_count() <= 2 * HULL_DIRS - 4, "{}", h.tri_count());
+        let (closed, vol) = closed_volume(&h);
+        assert!(closed);
+        let full = 4.0 / 3.0 * std::f32::consts::PI;
+        assert!(vol > 0.85 * full && vol <= full, "{vol} of {full}");
+        assert!(h.pos.iter().all(|p| p.length() <= 1.0 + 1e-4));
+        // a flat set has no hull
+        assert!(hull(&[Vec3::ZERO, Vec3::X, Vec3::Z, Vec3::new(1.0, 0.0, 1.0)]).is_none());
+    }
+
+    #[test]
+    fn face_corners_leave_out_inner_and_edge_points() {
+        use glam::{DVec2, DVec3};
+        let p = |x: f64, y: f64| (DVec2::new(x, y), DVec3::new(x, y, 0.0));
+        let ring = corners(vec![p(0.5, 0.5), p(1.0, 0.0), p(0.0, 0.0), p(0.5, 0.0), p(1.0, 1.0), p(0.0, 1.0)], 1e-12);
+        assert_eq!(ring, vec![DVec3::new(0.0, 0.0, 0.0), DVec3::new(1.0, 0.0, 0.0), DVec3::new(1.0, 1.0, 0.0), DVec3::new(0.0, 1.0, 0.0)]);
+    }
+}

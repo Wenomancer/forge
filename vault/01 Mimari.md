@@ -22,10 +22,12 @@ Akış: `.luau` → (mlua/Luau, sandbox, 30 sn / 1 GB sınır, parametre üst s�
 | `src/query.rs` | Dünya uzayı üçgen ağı sorguları: BVH, kesin segment/üçgen/katı mesafesi, sarım sayısıyla içerme, uzun eksen |
 | `src/semantic.rs` | Temas grafiği (3 mm), zemine bağlanmayan parça/grup, `rel.contact/supports/connects` ölçümü (mm) |
 | `src/gltf.rs` | glb yazıcı (TRS hiyerarşi, parça başına mesh, malzeme başına primitive, emissive strength) |
+| `src/pack.rs` | `forge pack`: malzemeye göre birleştirme (animasyonluda çapa başına), LOD'lar (yeniden üretim `build::tris_scale` + ince ayrıntı sınıfı atma + siluet kapısı), collision (dışbükey parça / hull / dolulukla bölme), thumbnail, önizleme, asset.json, lisans |
+| `tools/godot_check.sh` + `tools/godot/check_pack.gd` | Gerçek motor testi: paketi geçici Godot 4 projesine aktarıp `asset.json` ile karşılaştırır |
 | `src/render.rs` + `shader.wgsl` | Headless wgpu: GGX PBR, gölge haritası (PCF), stüdyo ortamı, ACES, ızgara zemin, MSAA, lit/clay/normals, tel kafes |
 | `src/sheet.rs` | Kontak sayfası + gömülü 5x7 yazı tipi |
 | `tools/validate_glb.py` | Bağımsız glb yapı kontrolü (paket gerektirmez) |
 
 Kurallar: metre, Y yukarı, ön yüz +Z, zemin y=0; rot derece, X→Y→Z sırası.
 
-Testler: `cargo test --release` = birim testleri + `tests/invalid_input.rs` + `tests/relations.rs` + `tests/building.rs` (IR + üretici, 8 şekillik tarama) (ortak yardımcı `tests/common`; her forge çalıştırması kendi bellek/süre bekçisiyle; gerileme makineyi kilitleyemez).
+Testler: `cargo test --release` = birim testleri + `tests/invalid_input.rs` + `tests/relations.rs` + `tests/building.rs` (IR + üretici, 8 şekillik tarama) + `tests/pack.rs` (oyun paketi) (ortak yardımcı `tests/common`; her forge çalıştırması kendi bellek/süre bekçisiyle; gerileme makineyi kilitleyemez).

@@ -10,6 +10,7 @@ mod gltf;
 mod ir;
 mod limits;
 mod mesh;
+mod pack;
 mod motion;
 mod pixel;
 mod prims;
@@ -96,6 +97,25 @@ enum Cmd {
         scene: PathBuf,
         #[arg(short, long)]
         out: Option<PathBuf>,
+    },
+    /// Game-ready pack in <out>/<name>/: LOD0 merged by material, lower levels of detail, a collision
+    /// proxy, thumbnail, the source, metadata (asset.json), the quality report and the license
+    Pack {
+        scene: PathBuf,
+        #[arg(short, long)]
+        out: Option<PathBuf>,
+        /// Levels of detail, LOD0 included, 1-4 (default: the scene's constraints{ lod_levels }, else 3)
+        #[arg(long)]
+        lods: Option<usize>,
+        /// Triangle targets of LOD1, LOD2, ... as fractions of LOD0's triangles (default 0.5,0.25,0.125)
+        #[arg(long)]
+        ratios: Option<String>,
+        /// Make the collision proxy: true or false (default: the scene's constraints{ generate_collision }, else true)
+        #[arg(long)]
+        collision: Option<bool>,
+        /// License text for LICENSE.txt and asset.json (default: all rights reserved by the asset's owner)
+        #[arg(long)]
+        license: Option<String>,
     },
     /// Print the check report only (JSON)
     Check { scene: PathBuf },
@@ -633,6 +653,55 @@ fn run() -> Result<()> {
                     "glb": glb, "ms": {"script": l.ms_script, "build": l.ms_build}, "clips": clip_summary(&l.built), "check": clean(&r)
                 }))?
             );
+        }
+        Cmd::Pack { scene, out, lods, ratios, collision, license } => {
+            if build::draft().is_some() {
+                return Err(errors::coded(errors::Code::Param, "pack writes delivery files: leave out --draft"));
+            }
+            let t = Instant::now();
+            let l = load(&scene)?;
+            let mut r = check::check(&l.built);
+            refuse_broken(&r)?;
+            let asked = l.built.constraints.clone();
+            let lods = lods.unwrap_or(asked.as_ref().map(|c| c.lod_levels as usize).unwrap_or(3));
+            if !(1..=4).contains(&lods) {
+                return Err(errors::coded(errors::Code::Param, format!("--lods {lods}: give 1 to 4 levels (LOD0 included)")));
+            }
+            let ratios = match ratios {
+                Some(s) => {
+                    let mut v = Vec::new();
+                    for x in s.split(',').map(str::trim).filter(|x| !x.is_empty()) {
+                        let f: f32 = x.parse().map_err(|_| errors::coded(errors::Code::Param, format!("--ratios: '{x}' is not a number")))?;
+                        if !(f > 0.0 && f < 1.0) || v.last().is_some_and(|p| f >= *p) {
+                            return Err(errors::coded(errors::Code::Param, format!("--ratios {s}: each must be between 0 and 1 and smaller than the one before")));
+                        }
+                        v.push(f);
+                    }
+                    if v.len() + 1 < lods {
+                        return Err(errors::coded(errors::Code::Param, format!("--ratios {s}: {lods} levels need {} ratios (LOD1 onwards)", lods - 1)));
+                    }
+                    v
+                }
+                None => vec![0.5, 0.25, 0.125],
+            };
+            let collision = collision.unwrap_or(asked.as_ref().map(|c| c.generate_collision).unwrap_or(true));
+            let text = std::fs::read_to_string(&scene).map_err(|e| errors::coded(errors::Code::Io, format!("cannot read {}: {e}", scene.display())))?;
+            let fname = scene.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+            let doc = match scene.extension().and_then(|e| e.to_str()) {
+                Some("json") => Some(ir::parse(&text, &fname)?),
+                _ => None,
+            };
+            let src = pack::Source { path: &scene, text: &text, ir: doc.as_ref(), params: overrides() };
+            let dir = out_dir(&scene, &out)?.join(stem(&scene));
+            let rebuild = |f: f32| -> Result<build::Built> {
+                build::set_tris_scale(Some(f));
+                let b = load(&scene).map(|l| l.built);
+                build::set_tris_scale(None);
+                b
+            };
+            let o = pack::Opts { lods, ratios, collision, license };
+            let meta = pack::pack(&l.built, &mut r, &src, &dir, &o, &rebuild).map_err(|e| errors::or_code(e, errors::Code::Io))?;
+            println!("{}", serde_json::to_string_pretty(&json!({ "pack": dir, "ms": t.elapsed().as_millis(), "asset": meta }))?);
         }
         Cmd::Look { scene, size, views, mode, wire, nogrid, out } => {
             let l = load(&scene)?;

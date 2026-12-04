@@ -12,6 +12,8 @@ Conventions: meters, **Y up**, the asset's **front faces +Z**, ground is y = 0. 
 2. `forge look name.luau` → contact sheet PNG (front / side / top / 3-4) + check report. Read the PNG.
 3. Fix what is wrong (proportions, floating parts, holes), repeat.
 4. `forge build name.luau` → `out/name.glb` for Unity/Godot/web. `forge render` / `forge turntable` for presentation.
+5. `forge pack name.luau` → `out/name/`: the game-ready folder (merged LOD0, lower LODs, collision proxy, thumbnail,
+   metadata, license). Look at its `preview.png` and read `asset.json`'s `lods` and `notes`.
 
 ## Common parameters (every node)
 | key | meaning |
@@ -228,6 +230,8 @@ JSON (default, min, max, value, describe) for tools such as fitting and training
 ```
 forge look <scene> [--size 512] [--views front,side,top,iso] [--mode lit|clay|normals|uv] [--wire]
 forge build <scene>          # out/<name>.glb + check report (JSON)
+forge pack <scene> [--lods 3] [--ratios 0.5,0.25,0.125] [--collision true|false] [--license text] [-o dir]
+                             # game-ready folder out/<name>/: LODs, collision proxy, thumbnail, metadata (see below)
 forge check <scene>          # check report only
 forge render <scene> [--size 1600x1200] [--view iso|front|...] [--yaw 35 --pitch 20] [--zoom 1] [--mode] [--wire]
 forge render <scene> --clip open --time 0.8   # one pose of a clip
@@ -247,6 +251,30 @@ forge new <file.luau>        # template scene; a .json name writes the guide's h
 forge ir <file.json>         # validate an IR file, print it normalized + the expanded node tree + its relations
 forge api                    # this text
 ```
+`forge pack` writes what a game takes as it is (a scene or an IR file; hard relation or constraint failures stop it
+like `build`), into `<out>/<name>/`:
+- `<name>_LOD0.glb`: the parts merged by material, one node with one primitive per material, so draw calls =
+  materials (the guide's house: 127 parts, 6 draw calls). An animated asset keeps one node per moving part, each
+  merged by material with what moves with it; its clips stay. A skinned asset is written as built, LOD0 only.
+- `<name>_LOD1.glb`, `_LOD2`, ...: each aims at `--ratios` of LOD0's triangles. The asset is made again with
+  sculpts, fur and round primitives at that share of their detail (so UVs stay exact), then the thinnest
+  details are dropped, a whole thickness class at a time (facades stay symmetric). A level that would lose
+  silhouette (under 0.9 overlap with LOD0 in front, side and 3/4 masks) gets details back. `asset.json` says per
+  level: `tris`, `target`, `met`, `draw_calls`, `silhouette`, `picture_diff` (mean colour change, 0..1) and what
+  was dropped; a level that cannot reach its target says why in `notes`.
+- `<name>_collision.glb`: convex pieces, one node each named `<name>_col_NN-convcolonly` (Godot imports each as a
+  static convex shape; in Unity give each a convex MeshCollider). Parts thinner than 0.25 m (frames, timber,
+  railings) get none; a convex part is its own piece, any other the hull of its extreme points (at most 124
+  triangles), cut along its longest side while it fills under 60 % of its hull (a trunk with branches); a piece
+  inside another is left out. Rest pose only.
+- `thumbnail.png` (512, 3/4 view, transparent), `preview.png` (every level and the collision side by side),
+  the source (`<name>.ir.json` normalized, or the `.luau`), `asset.json` (units, axes, size, materials, levels,
+  collision, check summary, source hash, license; textures are embedded in the .glb files), `quality.json` (the
+  full check report) and `LICENSE.txt` (`--license`, else all rights reserved by the asset's owner).
+Defaults come from the scene's `constraints{}` (`lod_levels`, `generate_collision`), else 3 levels and collision on.
+Not with `--draft`. Engine check: `tools/godot_check.sh out/<name>` imports the pack into a throwaway Godot 4
+project and compares triangles, surfaces, collision shapes and animation tracks with `asset.json`.
+
 `forge sprites` writes a 2D sprite sheet: transparent frames, one row per facing (S = towards the viewer, E = screen
 right; 2 dirs = E, W), one column per clip frame, an orthographic camera at `--pitch` (0 side view, 30 isometric, 90
 top-down) and the model turned about its origin, so the light is the same in every row and the origin (feet) stays at
@@ -324,8 +352,9 @@ more windows than free bays; a timber frame needs a plaster floor; a door and ba
 
 `constraints` (also `constraints{}` in a scene): `max_triangles` (hard: `build` refuses over it), `generate_uv`
 (true; hard: every part needs texture coordinates), `generate_collision` (false), `lod_levels` 1..4 (1). The last
-two are reported as warnings: forge does not make collision proxies or LODs yet. `check` lists every constraint
-with its result under `"constraints"`.
+two are met by `forge pack` (it makes the levels and the collision proxy and says so in its report); `build` and
+`check` only warn (soft) that a plain export lacks them. `check` lists every constraint with its result under
+`"constraints"`.
 
 ## Errors and limits
 Every failure prints `error[E_CODE]: message` on stderr and exits with 1; `forge batch` puts `"code"` in the job's
@@ -336,7 +365,7 @@ JSON line. Script errors carry the file and line. Fix by code:
 | `E_SCHEMA` | an IR file does not match its schema: the message names the JSON path (`$.structure.floors: must be 1..4, got 9`) |
 | `E_BUDGET` | a resource limit (below): lower `seg`/`count`/`fps`, use fewer copies, or let `tris` reduce a sculpt |
 | `E_GEOMETRY` | geometry that cannot be built right: an `extrude` outline that crosses itself or has no area (collinear or repeated points), a card whose points coincide, ... |
-| `E_CONSTRAINT` | `forge build`: a hard relation (`rel.*`) or constraint (`max_triangles`, `generate_uv`) failed on the built asset, so nothing was exported (the message lists each failure, relations with their gap in mm); a generator: requests that contradict each other |
+| `E_CONSTRAINT` | `forge build`, `forge pack`: a hard relation (`rel.*`) or constraint (`max_triangles`, `generate_uv`) failed on the built asset, so nothing was exported (the message lists each failure, relations with their gap in mm); a generator: requests that contradict each other |
 | `E_SCRIPT` | the script's own run-time error (nil index, arithmetic on a string, ...) |
 | `E_SYNTAX` | the script does not parse |
 | `E_TIMEOUT` | the script ran over 30 s (an endless loop) |
