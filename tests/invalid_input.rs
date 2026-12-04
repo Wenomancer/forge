@@ -69,7 +69,7 @@ fn bad_numbers_are_parameter_errors() {
     fails_with(
         &check("unknown", "return box{ sz = 1 }"),
         "E_PARAM",
-        &["unknown.luau:1", "unknown parameter 'sz'", "allowed: bevel, bseg, size"],
+        &["unknown.luau:1", "unknown parameter 'sz'", "allowed: bevel, bseg, chamfer, size"],
     );
     fails_with(&check("color", "return box{ mat = 'woood' }"), "E_PARAM", &["unknown color 'woood'"]);
     fails_with(&check("notable", "return box(5)"), "E_PARAM", &["box: expected a table"]);

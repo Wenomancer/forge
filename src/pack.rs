@@ -64,6 +64,21 @@ const FILL_GRID: usize = 6;
 const HULL_DIRS: usize = 64;
 /// A piece this close to being inside another one (m) is left out.
 const INSIDE_TOL: f32 = 0.05;
+/// A thin part whose every point is this close to a thick part's piece is covered by it (frames, timber).
+const COVER_TOL: f32 = 0.1;
+/// Thin parts whose boxes are this close touch: they share one hull.
+const TOUCH: f32 = 0.003;
+/// Neighbouring pieces (boxes this close) merge when the hull of the pair only fills gaps shallower than
+/// MERGE_DEPTH: grooves between the stones of a wall, a plinth's ledge; never the space under a balcony or
+/// beside a chimney, where a player could stand.
+const MERGE_GAP: f32 = 0.05;
+const MERGE_DEPTH: f32 = 0.15;
+/// The hull of a merged pair must hold both pieces to this much, about a character controller's skin width (past
+/// 64 corners it is made of extreme points along fixed directions, which can cut a corner, or miss a small part
+/// sticking out of a big one: a bracket off a wall).
+const MERGE_COVER: f32 = 0.05;
+/// The grid that measures how deep those gaps are: at most MERGE_DEPTH apart, 6..32 points a side.
+const MERGE_GRID: (usize, usize) = (6, 32);
 /// A lower level keeps at least this much of LOD0's silhouette (intersection over union of the masks).
 const MIN_IOU: f32 = 0.9;
 /// Details thicker than this (m, and than 6 % of the asset's largest size) are never dropped.
@@ -165,7 +180,7 @@ fn merged(b: &Built, keep: &[bool], name: &str) -> Built {
             s
         })
         .collect();
-    single(b, name, vec![Part { name: name.to_string(), path: name.to_string(), kind: "merged", world: Mat4::IDENTITY, subs, skin: None }], false)
+    single(b, name, vec![Part { name: name.to_string(), path: name.to_string(), kind: "merged", world: Mat4::IDENTITY, subs, skin: None, collide: true }], false)
 }
 
 /// An animated (rigid) asset with its parts merged per anchor and material. The anchors are the root and
@@ -238,7 +253,7 @@ fn anchored(b: &Built, keep: &[bool], name: &str) -> Built {
                     s
                 })
                 .collect();
-            o.parts.push(Part { name: n.name.clone(), path: n.path.clone(), kind: "merged", world: o.b.node_rest[n.id], subs, skin: None });
+            o.parts.push(Part { name: n.name.clone(), path: n.path.clone(), kind: "merged", world: o.b.node_rest[n.id], subs, skin: None, collide: true });
             o.parts.len() - 1
         });
         let kids: Vec<&ExNode> = n.children.iter().filter(|c| o.stay[c.id]).collect();
@@ -472,14 +487,35 @@ fn directions(n: usize) -> Vec<Vec3> {
 /// hull, so the piece sits just inside the shape): a closed mesh, faces wound outward, at most
 /// 2 * HULL_DIRS - 4 triangles. None when the points are flat or too few.
 fn hull(points: &[Vec3]) -> Option<Mesh> {
-    use glam::DVec3;
-    let mut pts: Vec<DVec3> = Vec::new();
+    let mut pts: Vec<glam::DVec3> = Vec::new();
     for d in directions(HULL_DIRS) {
         let p = points.iter().copied().max_by(|a, b| d.dot(*a).total_cmp(&d.dot(*b)))?.as_dvec3();
         if !pts.iter().any(|q| q.distance_squared(p) < 1e-12) {
             pts.push(p);
         }
     }
+    hull_of(pts)
+}
+
+/// The exact convex hull when the points have at most HULL_DIRS distinct positions (boxes, wedges, low-poly
+/// parts: it holds every point), else `hull`.
+fn hull_all(points: &[Vec3]) -> Option<Mesh> {
+    let mut pts: Vec<glam::DVec3> = Vec::new();
+    for p in points {
+        let p = p.as_dvec3();
+        if !pts.iter().any(|q| q.distance_squared(p) < 1e-12) {
+            if pts.len() == HULL_DIRS {
+                return hull(points);
+            }
+            pts.push(p);
+        }
+    }
+    hull_of(pts)
+}
+
+/// The convex hull of a few distinct points (every supporting plane through three of them).
+fn hull_of(pts: Vec<glam::DVec3>) -> Option<Mesh> {
+    use glam::DVec3;
     let (lo, hi) = pts.iter().fold((DVec3::splat(f64::MAX), DVec3::splat(f64::MIN)), |(l, h), p| (l.min(*p), h.max(*p)));
     let size = (hi - lo).length();
     if pts.len() < 4 || size < 1e-6 {
@@ -625,33 +661,214 @@ fn corners(mut p: Vec<(glam::DVec2, glam::DVec3)>, eps: f64) -> Vec<glam::DVec3>
     ring.into_iter().map(|x| x.1).collect()
 }
 
-/// Is every point of `a` inside convex piece `b` (within `tol`)?
-fn inside(a: &Mesh, b: &Mesh, tol: f32) -> bool {
-    let planes: Vec<(Vec3, Vec3)> = b
-        .idx
+/// Planes of a convex piece's faces: (unit outward normal, a point on the face).
+fn planes(m: &Mesh) -> Vec<(Vec3, Vec3)> {
+    m.idx
         .chunks_exact(3)
         .filter_map(|t| {
-            let (p, q, r) = (b.pos[t[0] as usize], b.pos[t[1] as usize], b.pos[t[2] as usize]);
+            let (p, q, r) = (m.pos[t[0] as usize], m.pos[t[1] as usize], m.pos[t[2] as usize]);
             let n = (q - p).cross(r - p);
             (n.length_squared() > 1e-20).then(|| (n.normalize(), p))
         })
-        .collect();
-    !planes.is_empty() && a.pos.iter().all(|v| planes.iter().all(|(n, p)| n.dot(*v - *p) <= tol))
+        .collect()
 }
 
-/// Convex collision pieces (world space), a description of each, and how many parts were too thin and how
-/// many pieces lay inside others.
-fn collision(b: &Built, name: &str) -> (Built, Vec<Value>, (usize, usize)) {
+fn in_convex(planes: &[(Vec3, Vec3)], v: Vec3, tol: f32) -> bool {
+    !planes.is_empty() && planes.iter().all(|(n, p)| n.dot(v - *p) <= tol)
+}
+
+/// Is every point of `a` inside convex piece `b` (within `tol`)?
+fn inside(a: &Mesh, b: &Mesh, tol: f32) -> bool {
+    let pl = planes(b);
+    !pl.is_empty() && a.pos.iter().all(|v| in_convex(&pl, *v, tol))
+}
+
+/// The box around points, as a closed mesh (at least 1 cm thick): for a flat group of thin parts.
+fn box_around(pts: &[Vec3]) -> Mesh {
+    let mut lo = pts.iter().fold(Vec3::splat(f32::MAX), |a, p| a.min(*p));
+    let mut hi = pts.iter().fold(Vec3::splat(f32::MIN), |a, p| a.max(*p));
+    let grow = (Vec3::splat(0.01) - (hi - lo)).max(Vec3::ZERO) * 0.5;
+    lo -= grow;
+    hi += grow;
+    let mut m = Mesh::default();
+    for k in 0..8 {
+        let c = Vec3::new(if k & 1 == 0 { lo.x } else { hi.x }, if k & 2 == 0 { lo.y } else { hi.y }, if k & 4 == 0 { lo.z } else { hi.z });
+        m.pos.push(c);
+        m.nrm.push(Vec3::Y);
+    }
+    for q in [[0, 4, 6, 2], [1, 3, 7, 5], [0, 1, 5, 4], [2, 6, 7, 3], [0, 2, 3, 1], [4, 5, 7, 6]] {
+        m.quad(q[0], q[1], q[2], q[3]);
+    }
+    m
+}
+
+/// Points along every edge of a mesh, at most `step` apart (its corners included): a beam's middle as well
+/// as its ends.
+fn edge_points(m: &Mesh, step: f32) -> Vec<Vec3> {
+    let mut out = m.pos.clone();
+    for t in m.idx.chunks_exact(3) {
+        for k in 0..3 {
+            let (a, b) = (m.pos[t[k] as usize], m.pos[t[(k + 1) % 3] as usize]);
+            let n = (a.distance(b) / step).ceil() as usize;
+            for i in 1..n {
+                out.push(a.lerp(b, i as f32 / n as f32));
+            }
+        }
+    }
+    out
+}
+
+/// Each part's anchor: the nearest node at or above it that a clip moves (the root when none does).
+fn part_anchors(b: &Built) -> Vec<usize> {
+    use std::collections::HashSet;
+    let moving: HashSet<usize> = b.clips.iter().flat_map(|c| c.channels.iter().map(|ch| ch.node)).collect();
+    fn walk(n: &ExNode, anchor: usize, moving: &HashSet<usize>, out: &mut [usize]) {
+        let a = if moving.contains(&n.id) { n.id } else { anchor };
+        if let Some(p) = n.part {
+            out[p] = a;
+        }
+        for c in &n.children {
+            walk(c, a, moving, out);
+        }
+    }
+    let mut out = vec![b.root.id; b.parts.len()];
+    walk(&b.root, b.root.id, &moving, &mut out);
+    out
+}
+
+struct Piece {
+    mesh: Mesh,
+    /// the parts it stands for
+    from: Vec<usize>,
+    how: &'static str,
+    /// pieces of parts that move differently are never merged
+    anchor: usize,
+}
+
+/// How far a point outside a convex piece is from it (the largest plane distance: exact off a face, a little
+/// short off an edge or corner).
+fn convex_dist(planes: &[(Vec3, Vec3)], v: Vec3) -> f32 {
+    planes.iter().map(|(n, p)| n.dot(v - *p)).fold(f32::MIN, f32::max).max(0.0)
+}
+
+/// The deepest gap that hull `h` fills around pieces `a` and `b`: the largest distance from a point of the
+/// hull to the nearer piece, on a grid of points inside it; it stops once a gap is deeper than `limit`.
+fn gap_depth(h: &Mesh, a: &[(Vec3, Vec3)], b: &[(Vec3, Vec3)], limit: f32) -> f32 {
+    let hp = planes(h);
+    let Some((lo, hi)) = h.bounds() else { return f32::MAX };
+    let n = ((hi - lo) / MERGE_DEPTH).ceil().as_uvec3().max(glam::UVec3::splat(MERGE_GRID.0 as u32)).min(glam::UVec3::splat(MERGE_GRID.1 as u32));
+    let mut deepest = 0.0f32;
+    for i in 0..n.x {
+        for j in 0..n.y {
+            for k in 0..n.z {
+                let f = (Vec3::new(i as f32, j as f32, k as f32) + 0.5) / n.as_vec3();
+                let p = lo + (hi - lo) * f;
+                if in_convex(&hp, p, 0.0) {
+                    deepest = deepest.max(convex_dist(a, p).min(convex_dist(b, p)));
+                    if deepest > limit {
+                        return deepest;
+                    }
+                }
+            }
+        }
+    }
+    deepest
+}
+
+/// Merge neighbouring pieces while the hull of a pair only fills shallow gaps (the stones of a wall become one
+/// block), the tightest pair first. Returns how many merges were made.
+fn merge_pieces(pieces: &mut Vec<Piece>) -> usize {
+    use std::collections::HashMap;
+    let mut alive = vec![true; pieces.len()];
+    let mut pl: Vec<Vec<(Vec3, Vec3)>> = pieces.iter().map(|p| planes(&p.mesh)).collect();
+    let mut bx: Vec<(Vec3, Vec3)> = pieces.iter().map(|p| p.mesh.bounds().unwrap_or((Vec3::ZERO, Vec3::ZERO))).collect();
+    let mut cache: HashMap<(usize, usize), Option<(f32, Mesh)>> = HashMap::new();
+    let mut merges = 0;
+    loop {
+        let n = pieces.len();
+        let mut best: Option<(f32, usize, usize)> = None;
+        for i in 0..n {
+            for j in i + 1..n {
+                if !alive[i] || !alive[j] || pieces[i].anchor != pieces[j].anchor || crate::query::box_gap(bx[i].0, bx[i].1, bx[j].0, bx[j].1) > MERGE_GAP {
+                    continue;
+                }
+                let got = cache.entry((i, j)).or_insert_with(|| {
+                    let pts: Vec<Vec3> = pieces[i].mesh.pos.iter().chain(&pieces[j].mesh.pos).copied().collect();
+                    let h = hull_all(&pts)?;
+                    if !inside(&pieces[i].mesh, &h, MERGE_COVER) || !inside(&pieces[j].mesh, &h, MERGE_COVER) {
+                        return None;
+                    }
+                    let d = gap_depth(&h, &pl[i], &pl[j], MERGE_DEPTH);
+                    (d <= MERGE_DEPTH).then_some((d, h))
+                });
+                if let Some((d, _)) = got {
+                    if best.is_none_or(|b| *d < b.0) {
+                        best = Some((*d, i, j));
+                    }
+                }
+            }
+        }
+        let Some((_, i, j)) = best else { break };
+        let Some((_, h)) = cache.remove(&(i, j)).flatten() else { break };
+        // the bigger piece's parts first: "from" names what the merged piece mostly is
+        let size = |k: usize| (bx[k].1 - bx[k].0).x * (bx[k].1 - bx[k].0).y * (bx[k].1 - bx[k].0).z;
+        let (first, second) = if size(j) > size(i) { (j, i) } else { (i, j) };
+        let mut from = pieces[first].from.clone();
+        from.extend(pieces[second].from.iter().copied());
+        alive[i] = false;
+        alive[j] = false;
+        pl.push(planes(&h));
+        bx.push(h.bounds().unwrap_or((Vec3::ZERO, Vec3::ZERO)));
+        let anchor = pieces[i].anchor;
+        pieces.push(Piece { mesh: h, from, how: "merged hull", anchor });
+        alive.push(true);
+        merges += 1;
+    }
+    let mut k = 0;
+    pieces.retain(|_| {
+        k += 1;
+        alive[k - 1]
+    });
+    merges
+}
+
+/// Leave out pieces that lie inside a bigger one (they add nothing); returns how many.
+fn drop_inner(pieces: &mut Vec<Piece>) -> usize {
+    let boxes: Vec<(Vec3, Vec3)> = pieces.iter().map(|p| p.mesh.bounds().unwrap_or((Vec3::ZERO, Vec3::ZERO))).collect();
+    let vol: Vec<f32> = boxes.iter().map(|(lo, hi)| (*hi - *lo).x * (*hi - *lo).y * (*hi - *lo).z).collect();
+    let within = |a: usize, b: usize| (boxes[a].0 - boxes[b].0).min_element() >= -INSIDE_TOL && (boxes[b].1 - boxes[a].1).min_element() >= -INSIDE_TOL;
+    let mut gone = vec![false; pieces.len()];
+    for i in 0..pieces.len() {
+        for j in 0..pieces.len() {
+            if i != j && !gone[j] && vol[j] >= vol[i] && within(i, j) && inside(&pieces[i].mesh, &pieces[j].mesh, INSIDE_TOL) {
+                gone[i] = true;
+                break;
+            }
+        }
+    }
+    let mut k = 0;
+    pieces.retain(|_| {
+        k += 1;
+        !gone[k - 1]
+    });
+    gone.iter().filter(|g| **g).count()
+}
+
+/// Convex collision pieces (world space, rest pose), a description of each, and what happened to the parts:
+/// thick parts get their own pieces; thin ones lying on them (frames, timber) are covered; other thin parts
+/// that touch share one hull (a table, a fence, a railing); neighbours whose union is nearly convex merge.
+fn collision(b: &Built, name: &str) -> (Built, Vec<Value>, Value) {
     let worlds = b.rest();
-    let mut found: Vec<(usize, Mesh, &'static str, f32)> = Vec::new();
-    let mut thin = 0;
+    let anchor = part_anchors(b);
+    let mut found: Vec<Piece> = Vec::new();
+    let mut thin: Vec<(usize, Mesh)> = Vec::new();
+    let mut off = 0;
     for (pi, p) in b.parts.iter().enumerate() {
         if part_tris(p) == 0 {
             continue;
         }
-        let th = thickness(p);
-        if th < COLLIDE_MIN {
-            thin += 1;
+        if !p.collide {
+            off += 1;
             continue;
         }
         let ms: Vec<Mesh> = p.subs.iter().filter(|s| !s.card && !s.mesh.idx.is_empty()).map(|s| b.sub_world(pi, s, &worlds)).collect();
@@ -660,6 +877,10 @@ fn collision(b: &Built, name: &str) -> (Built, Vec<Value>, (usize, usize)) {
         m.col.clear();
         m.weld(1e-4);
         if m.idx.is_empty() {
+            continue;
+        }
+        if thickness(p) < COLLIDE_MIN {
+            thin.push((pi, m));
             continue;
         }
         let got: Vec<(Mesh, &'static str)> = if m.tri_count() <= HULL_MAX_TRIS && is_convex(&m) {
@@ -673,25 +894,58 @@ fn collision(b: &Built, name: &str) -> (Built, Vec<Value>, (usize, usize)) {
                 _ => hs.into_iter().map(|h| (h, "convex piece")).collect(),
             }
         };
-        for (piece, how) in got {
-            let vol = piece.bounds().map(|(lo, hi)| (hi - lo).x * (hi - lo).y * (hi - lo).z).unwrap_or(0.0);
-            found.push((pi, piece, how, vol));
+        for (mesh, how) in got {
+            found.push(Piece { mesh, from: vec![pi], how, anchor: anchor[pi] });
         }
     }
-    let pieces = found;
-    // a piece inside a bigger one adds nothing
-    let boxes: Vec<(Vec3, Vec3)> = pieces.iter().map(|p| p.1.bounds().unwrap_or((Vec3::ZERO, Vec3::ZERO))).collect();
-    let within = |a: usize, b: usize| (boxes[a].0 - boxes[b].0).min_element() >= -INSIDE_TOL && (boxes[b].1 - boxes[a].1).min_element() >= -INSIDE_TOL;
-    let mut gone = vec![false; pieces.len()];
-    for i in 0..pieces.len() {
-        for j in 0..pieces.len() {
-            if i != j && !gone[j] && pieces[j].3 >= pieces[i].3 && within(i, j) && inside(&pieces[i].1, &pieces[j].1, INSIDE_TOL) {
-                gone[i] = true;
-                break;
+    // thin parts lying on or in the thick parts' pieces are covered by them (all along: a bracket from a wall
+    // to a deck has both ends covered but not its middle)
+    let pl: Vec<Vec<(Vec3, Vec3)>> = found.iter().map(|p| planes(&p.mesh)).collect();
+    let mut loose: Vec<(usize, Mesh)> = Vec::new();
+    let mut covered = 0;
+    for (pi, m) in thin {
+        let on = edge_points(&m, COVER_TOL).iter().all(|v| found.iter().zip(&pl).any(|(pc, pl)| pc.anchor == anchor[pi] && in_convex(pl, *v, COVER_TOL)));
+        if on {
+            covered += 1;
+        } else {
+            loose.push((pi, m));
+        }
+    }
+    // the other thin parts, in groups that touch: one hull per group
+    let bx: Vec<(Vec3, Vec3)> = loose.iter().map(|(_, m)| m.bounds().unwrap_or((Vec3::ZERO, Vec3::ZERO))).collect();
+    let mut up: Vec<usize> = (0..loose.len()).collect();
+    fn root(up: &mut [usize], mut i: usize) -> usize {
+        while up[i] != i {
+            up[i] = up[up[i]];
+            i = up[i];
+        }
+        i
+    }
+    for i in 0..loose.len() {
+        for j in i + 1..loose.len() {
+            if anchor[loose[i].0] == anchor[loose[j].0] && crate::query::box_gap(bx[i].0, bx[i].1, bx[j].0, bx[j].1) <= TOUCH {
+                let (a, c) = (root(&mut up, i), root(&mut up, j));
+                if a != c {
+                    up[a.max(c)] = a.min(c);
+                }
             }
         }
     }
-    let inner = gone.iter().filter(|g| **g).count();
+    let mut groups: std::collections::BTreeMap<usize, Vec<usize>> = std::collections::BTreeMap::new();
+    for i in 0..loose.len() {
+        let r = root(&mut up, i);
+        groups.entry(r).or_default().push(i);
+    }
+    let thin_groups = groups.len();
+    for g in groups.into_values() {
+        let pts: Vec<Vec3> = g.iter().flat_map(|&i| loose[i].1.pos.iter().copied()).collect();
+        let mesh = hull_all(&pts).unwrap_or_else(|| box_around(&pts));
+        let how = if g.len() == 1 { "hull of a thin part" } else { "hull of touching thin parts" };
+        found.push(Piece { mesh, from: g.iter().map(|&i| loose[i].0).collect(), how, anchor: anchor[loose[g[0]].0] });
+    }
+    let mut inner = drop_inner(&mut found);
+    let merges = merge_pieces(&mut found);
+    inner += drop_inner(&mut found);
     let mut mats = b.mats.clone();
     mats.push(Material {
         name: "collision".into(),
@@ -707,17 +961,26 @@ fn collision(b: &Built, name: &str) -> (Built, Vec<Value>, (usize, usize)) {
     let cm = mats.len() - 1;
     let mut parts = Vec::new();
     let mut info = Vec::new();
-    for (k, (pi, mut m, how, _)) in pieces.into_iter().enumerate().filter(|(k, _)| !gone[*k]).map(|(_, x)| x).enumerate() {
+    for (k, pc) in found.into_iter().enumerate() {
+        let mut m = pc.mesh;
         let tris = m.tri_count();
         m.flatten();
         let node = format!("{name}_col_{k:02}-convcolonly");
-        info.push(json!({ "node": node, "from": b.parts[pi].path, "shape": how, "tris": tris }));
-        parts.push(Part { name: node.clone(), path: node, kind: "collision", world: Mat4::IDENTITY, subs: vec![Sub::new(m, cm)], skin: None });
+        let mut e = json!({ "node": node, "from": b.parts[pc.from[0]].path, "shape": pc.how, "tris": tris });
+        if pc.from.len() > 1 {
+            e["parts"] = json!(pc.from.len());
+        }
+        info.push(e);
+        parts.push(Part { name: node.clone(), path: node, kind: "collision", world: Mat4::IDENTITY, subs: vec![Sub::new(m, cm)], skin: None, collide: true });
     }
     // a group even for one piece: the import hint is in the piece's node name
     let mut out = single(b, &format!("{name}_collision"), parts, true);
     out.mats = mats;
-    (out, info, (thin, inner))
+    let stats = json!({
+        "thin_parts_covered": covered, "thin_part_groups": thin_groups, "pieces_merged": merges,
+        "pieces_inside_others": inner, "parts_set_not_to_collide": off,
+    });
+    (out, info, stats)
 }
 
 /// The scene's collision and LOD requirements, judged on what this pack made (`check` alone can only say
@@ -731,7 +994,7 @@ fn settle(report: &mut crate::check::Report, b: &Built, lods: &[Value], pieces: 
             "generate_collision" => {
                 r.ok = pieces.is_some_and(|n| n > 0);
                 r.detail = match pieces {
-                    Some(0) => "no part is thick enough for a collision piece".into(),
+                    Some(0) => "no part of the asset collides".into(),
                     Some(n) => format!("{n} convex piece(s) in {}_collision.glb", b.name),
                     None => "not made (--collision false)".into(),
                 };
@@ -778,7 +1041,12 @@ fn rebuild_to(rebuild: &dyn Fn(f32) -> Result<Built>, full: usize, ratio: f32, t
         }
         let scales = (full - t) as f32 / (1.0 - r);
         let fixed = full as f32 - scales;
-        let r2 = ((0.98 * target as f32 - fixed) / scales).clamp(ratio * 0.5, r * 0.98);
+        // never below half the asked share of detail
+        let (lo, hi) = (ratio * 0.5, r * 0.98);
+        if hi <= lo {
+            break;
+        }
+        let r2 = ((0.98 * target as f32 - fixed) / scales).clamp(lo, hi);
         if r2 >= r {
             break;
         }
@@ -883,7 +1151,10 @@ pub fn pack(
                 l["details_dropped_below_m"] = num(thinnest_kept, 3);
             }
             if tris > target {
-                notes.push(format!("LOD{k}: {tris} triangles, over its target {target}: nothing thinner than {max_drop:.2} m left to drop without losing the silhouette"));
+                let made_again = if owned.is_some() { "made again at the least detail it allows (round parts keep 6 sides or more) and " } else { "" };
+                notes.push(format!(
+                    "LOD{k}: {tris} triangles, over its target {target}: {made_again}nothing thinner than {max_drop:.2} m left to drop without losing the silhouette"
+                ));
             }
             tiles.push((tile(&rd, &lb, frame, 0)?, format!("LOD{k} {tris} tris {} draws", draw_calls(&lb))));
             lods.push(l);
@@ -891,9 +1162,9 @@ pub fn pack(
     }
     // collision proxy
     let col = if o.collision {
-        let (cb, pieces, (thin, inner)) = collision(b, &name);
+        let (cb, pieces, stats) = collision(b, &name);
         let file = if pieces.is_empty() {
-            notes.push(format!("no collision file: no part is {COLLIDE_MIN} m thick or more"));
+            notes.push("no collision file: no part of the asset collides".to_string());
             Value::Null
         } else {
             let file = format!("{name}_collision.glb");
@@ -904,8 +1175,13 @@ pub fn pack(
         Some(json!({
             "file": file, "pieces": pieces.len(), "tris": pieces.iter().map(|p| p["tris"].as_u64().unwrap_or(0)).sum::<u64>(),
             "naming": "Godot: '-convcolonly' makes each node a static convex shape on import; other engines: add a convex mesh collider per node",
-            "parts_too_thin": thin, "pieces_inside_others": inner,
-            "rule": format!("parts thinner than {COLLIDE_MIN} m (frames, timber, railings) get none; a piece inside another is left out"),
+            "counts": stats,
+            "rule": format!(
+                "a part {COLLIDE_MIN} m thick or more gets its own pieces; a thinner one lying on those (frames, timber) gets none, \
+                 other thin parts that touch share one hull (a table, a fence, a railing); neighbouring pieces merge when the \
+                 hull of the two holds both (to {MERGE_COVER} m) and only fills gaps shallower than {MERGE_DEPTH} m (stones of a \
+                 wall: yes; the space under a balcony: no); a piece inside another is left out; collide = false parts get none"
+            ),
             "list": pieces,
         }))
     } else {
@@ -1026,6 +1302,52 @@ mod tests {
         assert!(h.pos.iter().all(|p| p.length() <= 1.0 + 1e-4));
         // a flat set has no hull
         assert!(hull(&[Vec3::ZERO, Vec3::X, Vec3::Z, Vec3::new(1.0, 0.0, 1.0)]).is_none());
+    }
+
+    fn piece(mesh: Mesh, part: usize) -> Piece {
+        Piece { mesh, from: vec![part], how: "own mesh", anchor: 0 }
+    }
+
+    fn moved(mut m: Mesh, by: Vec3) -> Mesh {
+        m.pos.iter_mut().for_each(|p| *p += by);
+        m
+    }
+
+    #[test]
+    fn few_points_get_their_exact_hull() {
+        // two boxes side by side (16 corners): the hull holds every corner, and is the box around both
+        let a = crate::prims::rbox(Vec3::new(1.0, 1.0, 1.0), 0.0, 1);
+        let b = moved(a.clone(), Vec3::new(1.0, 0.0, 0.0));
+        let pts: Vec<Vec3> = a.pos.iter().chain(&b.pos).copied().collect();
+        let h = hull_all(&pts).unwrap();
+        assert!(inside(&a, &h, 1e-5) && inside(&b, &h, 1e-5));
+        let (closed, vol) = closed_volume(&h);
+        assert!(closed && (vol - 2.0).abs() < 1e-4, "{vol}");
+    }
+
+    #[test]
+    fn merging_fills_grooves_but_not_corners_and_never_loses_a_part() {
+        let course = crate::prims::rbox(Vec3::new(2.0, 0.5, 0.4), 0.0, 1);
+        // two courses of a wall with a 4 cm groove between them: one block
+        let mut ps = vec![piece(course.clone(), 0), piece(moved(course.clone(), Vec3::new(0.0, 0.54, 0.0)), 1)];
+        assert_eq!(merge_pieces(&mut ps), 1);
+        assert_eq!(ps.len(), 1);
+        assert_eq!(ps[0].from, [0, 1]);
+        // an L: the hull would fill the corner, 0.5 m deep
+        let post = crate::prims::rbox(Vec3::new(0.4, 2.0, 0.4), 0.0, 1);
+        let mut ps = vec![piece(course.clone(), 0), piece(moved(post, Vec3::new(-0.8, 1.25, 0.0)), 1)];
+        assert_eq!(merge_pieces(&mut ps), 0);
+        // a round post (96 corners: past 64, its pair's hull is made of extreme points) and a peg sticking out
+        // 0.6 m: whatever the hull, the peg keeps its own piece
+        let round = crate::prims::cyl(0.5, 0.5, 2.0, 48, 0.0, 1);
+        let peg = crate::prims::rbox(Vec3::new(0.08, 0.08, 0.6), 0.0, 1);
+        let mut ps = vec![piece(round, 0), piece(moved(peg, Vec3::new(0.0, 0.3, 0.75)), 1)];
+        assert_eq!(merge_pieces(&mut ps), 0);
+        assert_eq!(ps.len(), 2);
+        // pieces that move differently never merge
+        let mut ps = vec![piece(course.clone(), 0), piece(moved(course, Vec3::new(0.0, 0.5, 0.0)), 1)];
+        ps[1].anchor = 7;
+        assert_eq!(merge_pieces(&mut ps), 0);
     }
 
     #[test]

@@ -101,6 +101,8 @@ pub struct Part {
     pub world: Mat4,
     pub subs: Vec<Sub>,
     pub skin: Option<Skin>,
+    /// false when the part or a node above it says `collide = false` (no collision piece in `forge pack`)
+    pub collide: bool,
 }
 
 pub struct ExNode {
@@ -228,6 +230,8 @@ struct Ctx {
     /// Each node's path as the script wrote it (node id -> path), before names are made unique: relations
     /// name parts this way (`rel.contact("floor_2/walls", ...)` while that part is exported as `walls_2`).
     declared: Vec<String>,
+    /// how many nodes on the way down from the root said `collide = false`
+    no_collide: usize,
 }
 
 /// A skinned sculpt waits until the whole tree (and so its skeleton) is built.
@@ -315,7 +319,12 @@ impl Ctx {
         let one = |mesh: Mesh| vec![Sub::new(mesh, mat)];
         Ok(match geo {
             Geo::Group => vec![],
-            Geo::Box { size, bevel, bseg } => one(prims::rbox(Vec3::from_array(*size), *bevel, lod(count(*bseg, 1, "bseg")?, 2, 1))),
+            Geo::Box { size, bevel, bseg, chamfer } if *chamfer > 0.0 => {
+                // a chamfer (32 of its 44 triangles) is a close-up detail: every lower level drops it
+                let keep = tris_scale().is_none();
+                one(if keep { prims::cbox(Vec3::from_array(*size), *chamfer) } else { prims::rbox(Vec3::from_array(*size), *bevel, 1) })
+            }
+            Geo::Box { size, bevel, bseg, .. } => one(prims::rbox(Vec3::from_array(*size), *bevel, lod(count(*bseg, 1, "bseg")?, 2, 1))),
             Geo::Cyl { r1, r2, h, seg, bevel, bseg } => one(prims::cyl(
                 *r1,
                 *r2,
@@ -511,6 +520,10 @@ impl Ctx {
         self.declared.push(decl.clone());
         let name = self.unique(written);
         let path = if parent_path.is_empty() { name.clone() } else { format!("{parent_path}/{name}") };
+        let no_collide = node.collide == Some(false);
+        if no_collide {
+            self.no_collide += 1;
+        }
         let mat = match node.mat {
             Some(m) => Some(self.check_mat(m as usize, &path)?),
             None => parent_mat,
@@ -562,7 +575,7 @@ impl Ctx {
             for sb in subs.iter_mut().filter(|sb| !sb.card) {
                 crate::uv::apply(&mut sb.mesh, uvm, node.uvscale.unwrap_or(1.0));
             }
-            self.parts.push(Part { name: name.clone(), path: path.clone(), kind, world, subs, skin: None });
+            self.parts.push(Part { name: name.clone(), path: path.clone(), kind, world, subs, skin: None, collide: self.no_collide == 0 });
             if let Geo::Sculpt { skin: Some(root), bone, parts, noise, .. } = &node.geo {
                 if node.flat {
                     bail!("{path}: a skinned sculpt cannot be flat");
@@ -582,6 +595,9 @@ impl Ctx {
         let mut children = Vec::with_capacity(node.children.len());
         for c in &node.children {
             children.push(self.walk(c, world, mat, &path, &decl)?);
+        }
+        if no_collide {
+            self.no_collide -= 1;
         }
         if (node.bone || node.contact) && !matches!(node.geo, Geo::Group) {
             bail!("{path}: bones and contact markers cannot have geometry");
@@ -633,7 +649,7 @@ pub fn build(desc: &SceneDesc, name: &str) -> Result<Built> {
             double: m.double,
         });
     }
-    let mut ctx = Ctx { parts: Vec::new(), mats, default_mat: None, names: HashMap::new(), notes: Vec::new(), next_id: 0, skins: Vec::new(), declared: Vec::new() };
+    let mut ctx = Ctx { parts: Vec::new(), mats, default_mat: None, names: HashMap::new(), notes: Vec::new(), next_id: 0, skins: Vec::new(), declared: Vec::new(), no_collide: 0 };
     let root = ctx.walk(&desc.root, Mat4::IDENTITY, None, "", "")?;
     let clips = resolve_clips(&desc.clips, &root)?;
     let mut node_rest = vec![Mat4::IDENTITY; ctx.next_id];

@@ -110,8 +110,22 @@ fn ir_checks(lua: &Lua) -> mlua::Result<()> {
             Err(e) => Ok((Value::Nil, lua.to_value(&e.to_string())?)),
         }
     })?;
+    let preset = lua.create_function(move |lua, name: Value| {
+        let v = lua_json(lua.from_value::<serde_json::Value>(name)?);
+        match crate::ir::material(&v, "preset") {
+            Ok(m) => {
+                let out = lua.create_table()?;
+                out.set("color", m.color)?;
+                out.set("rough", m.rough)?;
+                out.set("metal", m.metal)?;
+                Ok((Value::Table(out), Value::Nil))
+            }
+            Err(e) => Ok((Value::Nil, lua.to_value(&e.to_string())?)),
+        }
+    })?;
     lua.globals().set("__ir_building", building)?;
     lua.globals().set("__ir_constraints", constraints)?;
+    lua.globals().set("__ir_preset", preset)?;
     Ok(())
 }
 

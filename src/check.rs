@@ -97,8 +97,10 @@ pub fn check(b: &Built) -> Report {
         let mut lo = Vec3::splat(f32::MAX);
         let mut hi = Vec3::splat(f32::MIN);
         let mut ptris = 0;
-        // weld by position for topology checks
-        let mut weld: HashMap<(i64, i64, i64), u32> = HashMap::new();
+        // weld by position for topology checks: points within 10 µm are one vertex, also when they fall on
+        // both sides of a grid line (a rotated seam's copies differ in the last bits)
+        let mut weld: HashMap<(i64, i64, i64), Vec<(Vec3, u32)>> = HashMap::new();
+        let mut nverts = 0u32;
         let mut tri_ids: Vec<[u32; 3]> = Vec::new();
         let mut vol = 0.0f64;
         for m in &meshes {
@@ -113,8 +115,24 @@ pub fn check(b: &Built) -> Report {
                 for k in 0..3 {
                     let q = m.pos[t[k] as usize];
                     let key = ((q.x * 1e5).round() as i64, (q.y * 1e5).round() as i64, (q.z * 1e5).round() as i64);
-                    let n = weld.len() as u32;
-                    ids[k] = *weld.entry(key).or_insert(n);
+                    let mut found = None;
+                    'near: for dx in -1..=1 {
+                        for dy in -1..=1 {
+                            for dz in -1..=1 {
+                                if let Some(list) = weld.get(&(key.0 + dx, key.1 + dy, key.2 + dz)) {
+                                    if let Some(&(_, id)) = list.iter().find(|(p, _)| p.distance(q) <= 1e-5) {
+                                        found = Some(id);
+                                        break 'near;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    ids[k] = found.unwrap_or_else(|| {
+                        weld.entry(key).or_default().push((q, nverts));
+                        nverts += 1;
+                        nverts - 1
+                    });
                 }
                 let (a, bb, c) = (m.pos[t[0] as usize], m.pos[t[1] as usize], m.pos[t[2] as usize]);
                 vol += (a.dot(bb.cross(c)) / 6.0) as f64;
@@ -148,7 +166,7 @@ pub fn check(b: &Built) -> Report {
             warnings.push(format!("'{}' is inside-out (negative volume)", p.path));
         }
         if p.kind == "sculpt" {
-            let mut d = Dsu((0..weld.len() as u32).collect());
+            let mut d = Dsu((0..nverts).collect());
             for t in &tri_ids {
                 d.union(t[0], t[1]);
                 d.union(t[1], t[2]);

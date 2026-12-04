@@ -1,0 +1,32 @@
+{
+  "set": "forge-bench/1",
+  "created": "2026-12-04",
+  "style": "stylized_low_poly",
+  "about": "Fixed prompts and seeds (guide section 7). Each answer is what the engine makes for its prompt today. There is no prompt-to-IR step yet, so Claude Code wrote every answer from its prompt by hand. The triangle budgets (LOD0) and size ranges are our own targets for stylized low-poly PC and mobile assets, from real-world sizes; change them only with a new set version.",
+  "items": [
+    { "id": "medieval_house", "answer": "medieval_house.json", "seed": 42, "max_triangles": 5000,
+      "prompt": "A two-storey medieval house: a stone ground floor, a timber-framed plaster upper floor, a red tiled gable roof, a chimney and a small balcony over the door.",
+      "size_m": { "w": [5, 12], "h": [6, 12], "d": [5, 14] } },
+    { "id": "chair", "answer": "chair.luau", "seed": 0, "max_triangles": 1000,
+      "prompt": "A simple wooden tavern chair with four legs, a plank seat and a slatted back.",
+      "size_m": { "w": [0.38, 0.55], "h": [0.8, 1.1], "d": [0.38, 0.55] } },
+    { "id": "table", "answer": "table.luau", "seed": 0, "max_triangles": 1200,
+      "prompt": "A sturdy wooden tavern table for four people, with a plank top and four legs joined by stretchers.",
+      "size_m": { "w": [1.2, 2.0], "h": [0.72, 0.78], "d": [0.7, 1.0] } },
+    { "id": "barrel", "answer": "barrel.luau", "seed": 0, "max_triangles": 1500,
+      "prompt": "A wooden barrel with iron hoops and a lid.",
+      "size_m": { "w": [0.5, 0.75], "h": [0.8, 1.05], "d": [0.5, 0.75] } },
+    { "id": "chest", "answer": "chest.luau", "seed": 0, "max_triangles": 4000,
+      "prompt": "A wooden treasure chest with iron bands and a lid that opens.",
+      "size_m": { "w": [0.6, 1.0], "h": [0.4, 0.8], "d": [0.4, 0.7] } },
+    { "id": "pine", "answer": "pine.luau", "seed": 11, "max_triangles": 1500,
+      "prompt": "A tall pine tree.",
+      "size_m": { "w": [2, 5], "h": [4, 15], "d": [2, 5] } },
+    { "id": "fence", "answer": "fence.luau", "seed": 0, "max_triangles": 800,
+      "prompt": "A section of wooden picket fence that can be repeated along a path.",
+      "size_m": { "w": [1.8, 3.2], "h": [0.9, 1.5], "d": [0.08, 0.3] } },
+    { "id": "stone_wall", "answer": "stone_wall.luau", "seed": 7, "max_triangles": 3000,
+      "prompt": "A section of dry stone wall a little over a metre high that can be repeated.",
+      "size_m": { "w": [2, 4], "h": [0.9, 1.6], "d": [0.4, 0.8] } }
+  ]
+}

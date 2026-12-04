@@ -212,6 +212,9 @@ pub struct Node {
     pub pivot: Option<String>,
     #[serde(default)]
     pub flat: bool,
+    /// false: this node and everything under it gets no collision piece in `forge pack`
+    #[serde(default)]
+    pub collide: Option<bool>,
     /// "auto" (default) | "box" | "cyl" | "sphere" | "none"
     #[serde(default)]
     pub uv: Option<String>,
@@ -234,6 +237,9 @@ pub enum Geo {
         size: [f32; 3],
         bevel: f32,
         bseg: f32,
+        /// one flat 45° cut on every edge, this wide along each face (0 = none)
+        #[serde(default)]
+        chamfer: f32,
     },
     Cyl {
         r1: f32,

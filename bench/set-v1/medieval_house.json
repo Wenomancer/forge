@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "asset": "medieval_house",
+  "description": "Two-storey timber-framed house with a balcony: the example from the forge guide.",
+  "seed": 42,
+  "style": "stylized_low_poly",
+  "units": "meters",
+  "generator": "building",
+  "structure": { "floors": 2, "width": 6, "depth": 8, "roof": "gable" },
+  "parts": { "windows": 6, "chimney": true, "balcony": true, "timber_frame": true },
+  "materials": { "walls": "aged_plaster", "roof": "red_tiles", "frame": "dark_wood" },
+  "constraints": { "max_triangles": 5000, "generate_uv": true, "generate_collision": true, "lod_levels": 3 }
+}

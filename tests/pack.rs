@@ -3,7 +3,8 @@
 //! losing the silhouette, convex collision pieces Godot turns into static shapes, a thumbnail, a preview, the
 //! normalized IR, metadata, the quality report and a license; the same source gives the same files; an
 //! animated asset keeps its clip on a merged moving node; sculpts and round primitives are made again
-//! coarser for the lower levels; and the options are checked.
+//! coarser for the lower levels; collision follows what a player meets (thin parts that touch share a hull,
+//! courses of a wall merge, an L keeps its corner, `collide = false` gets nothing); and the options are checked.
 
 mod common;
 use common::{fails_with, forge_args, scene_file, Run};
@@ -88,16 +89,30 @@ fn the_guide_house_packs_into_a_game_ready_folder() {
         assert!(l["silhouette"].as_f64().unwrap() >= 0.9, "{l}");
         assert!(l["tris"].as_u64() <= l["target"].as_u64(), "{l}");
     }
-    // collision: convex pieces, each a node Godot makes a static shape of, no thin members
+    // collision: a few convex pieces, each a node Godot makes a static shape of
     let col = &a["collision"];
     let g = glb_json(&p.join("house_collision.glb"));
     let names: Vec<&str> = g["nodes"].as_array().unwrap().iter().filter_map(|n| n["mesh"].as_u64().map(|_| n["name"].as_str().unwrap())).collect();
     assert_eq!(names.len() as u64, col["pieces"].as_u64().unwrap());
-    assert!(names.len() >= 5 && names.iter().all(|n| n.ends_with("-convcolonly")), "{names:?}");
-    for piece in col["list"].as_array().unwrap() {
-        let from = piece["from"].as_str().unwrap();
-        assert!(!from.contains("timber") && !from.contains("window") && !from.contains("railing"), "{from}");
-    }
+    assert!((3..=12).contains(&names.len()) && names.iter().all(|n| n.ends_with("-convcolonly")), "{names:?}");
+    // frames, timber and sills lie on the walls: the walls' piece covers them
+    assert!(col["counts"]["thin_parts_covered"].as_u64().unwrap() >= 50, "{col}");
+    // what a player meets: the railing stops a fall from the balcony, while the space under the balcony, in
+    // front of the door, stays open (the pieces are boxes or hulls near their boxes here)
+    let boxes: Vec<([f64; 3], [f64; 3])> = g["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|n| n["mesh"].as_u64())
+        .map(|m| {
+            let acc = &g["accessors"][g["meshes"][m as usize]["primitives"][0]["attributes"]["POSITION"].as_u64().unwrap() as usize];
+            let v = |k: &str| -> [f64; 3] { std::array::from_fn(|i| acc[k][i].as_f64().unwrap()) };
+            (v("min"), v("max"))
+        })
+        .collect();
+    let solid = |p: [f64; 3]| boxes.iter().any(|(lo, hi)| (0..3).all(|k| lo[k] <= p[k] && p[k] <= hi[k]));
+    assert!(solid([0.0, 3.6, 4.8]), "balcony railing: {boxes:?}");
+    assert!(!solid([0.0, 1.2, 4.6]), "in front of the door: {boxes:?}");
     // the requirements the IR states are met by the pack, so nothing is left to warn about
     let q = &a["quality"];
     assert!(q["constraints"].as_array().unwrap().iter().all(|c| c["ok"] == true), "{q}");
@@ -214,6 +229,81 @@ fn sculpts_and_round_primitives_are_made_again_coarser() {
     assert_eq!(shapes.len(), 3, "{shapes:?}");
     assert!(shapes.iter().all(|s| *s != "oriented box"), "{shapes:?}");
     assert!(a["collision"]["list"].as_array().unwrap().iter().all(|p| p["tris"].as_u64().unwrap() <= 250));
+}
+
+const YARD: &str = r##"
+local wood = mat{ name = "wood", color = "#8a5a32" }
+local stone = mat{ name = "stone", color = "#8c877c" }
+local leaf = mat{ name = "leaf", color = "#3c6a3a" }
+local legs = {}
+for i, p in ipairs({ { -0.5, -0.1 }, { 0.5, -0.1 }, { -0.5, 0.1 }, { 0.5, 0.1 } }) do
+	legs[i] = box{ name = "leg_" .. i, size = { 0.06, 0.45, 0.06 }, at = { p[1], 0.225, p[2] }, mat = wood }
+end
+return group{ name = "yard",
+	-- a bench of thin parts that touch: one hull
+	group{ name = "bench", at = { -2.5, 0, 0 },
+		box{ name = "plank_a", size = { 1.2, 0.04, 0.14 }, at = { 0, 0.47, -0.07 }, mat = wood },
+		box{ name = "plank_b", size = { 1.2, 0.04, 0.14 }, at = { 0, 0.47, 0.07 }, mat = wood },
+		unpack(legs),
+	},
+	-- three courses of a wall: their hull is a box, so they merge
+	group{ name = "wall", at = { 1, 0, 0 },
+		box{ name = "low", size = { 2, 0.5, 0.4 }, at = { 0, 0.25, 0 }, mat = stone },
+		box{ name = "mid", size = { 2, 0.5, 0.4 }, at = { 0, 0.75, 0 }, mat = stone },
+		box{ name = "top", size = { 2, 0.5, 0.4 }, at = { 0, 1.25, 0 }, mat = stone },
+	},
+	-- an L: the hull of the two blocks would fill the corner a player stands in, so they stay apart
+	group{ name = "ell", at = { 0, 0, 3 },
+		box{ name = "foot", size = { 2, 0.4, 0.4 }, at = { 0, 0.2, 0 }, mat = stone },
+		box{ name = "post", size = { 0.4, 2, 0.4 }, at = { -0.8, 1.4, 0 }, mat = stone },
+	},
+	-- leaves stop no one
+	group{ name = "bush", at = { 3, 0, 3 }, collide = false,
+		sphere{ name = "ball", r = 0.5, at = { 0, 0.5, 0 }, mat = leaf },
+	},
+}
+"##;
+
+#[test]
+fn collision_pieces_follow_what_a_player_meets() {
+    let dir = tmp("pack_yard");
+    let a = asset(&pack(&scene_file("yard", YARD), &dir, &["--lods", "1"]));
+    let col = &a["collision"];
+    let list = col["list"].as_array().unwrap();
+    let of = |prefix: &str| -> Vec<&Value> { list.iter().filter(|p| p["from"].as_str().unwrap().starts_with(prefix)).collect() };
+    // the bench: its six thin parts share one hull
+    let bench = of("yard/bench/");
+    assert_eq!(bench.len(), 1, "{col}");
+    assert_eq!(bench[0]["shape"], "hull of touching thin parts");
+    assert_eq!(bench[0]["parts"], 6);
+    // the wall: one block made of three courses
+    let wall = of("yard/wall/");
+    assert_eq!(wall.len(), 1, "{col}");
+    assert_eq!(wall[0]["shape"], "merged hull");
+    assert_eq!(wall[0]["parts"], 3);
+    assert_eq!(wall[0]["tris"], 12);
+    // the L keeps its corner open
+    assert_eq!(of("yard/ell/").len(), 2, "{col}");
+    // the bush gets nothing
+    assert!(of("yard/bush").is_empty(), "{col}");
+    assert_eq!(col["counts"]["parts_set_not_to_collide"], 1);
+    assert_eq!(col["pieces"], 4);
+    assert!(list.iter().all(|p| p["tris"].as_u64().unwrap() <= 250));
+    // and the collision file holds just those pieces
+    let g = glb_json(&dir.join("yard/yard_collision.glb"));
+    let meshes = g["nodes"].as_array().unwrap().iter().filter(|n| n["mesh"].is_number()).count();
+    assert_eq!(meshes, 4);
+}
+
+#[test]
+fn collide_must_be_true_or_false() {
+    let r = forge_args(
+        &["build", scene_file("bad_collide", "return box{ size = 1, collide = \"no\" }").to_str().unwrap(), "--out", tmp("bad_collide").to_str().unwrap()],
+        1500,
+        Duration::from_secs(60),
+        &[],
+    );
+    fails_with(&r, "E_PARAM", &["'collide' must be true or false"]);
 }
 
 #[test]

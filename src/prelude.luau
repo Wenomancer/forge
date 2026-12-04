@@ -211,7 +211,7 @@ end
 
 -- ------------------------------------------------------------ materials
 
-local MAT_KEYS = { color = true, metal = true, rough = true, emit = true, glow = true, name = true, tex = true, alpha = true, double = true }
+local MAT_KEYS = { color = true, metal = true, rough = true, emit = true, glow = true, name = true, tex = true, alpha = true, double = true, preset = true }
 local TEX_KEYS = { kind = true, seed = true, strands = true, width = true, wave = true, short = true, clump = true, vary = true }
 
 -- tex = { kind = "hair", seed =, strands =, width =, wave =, short =, clump =, vary = }
@@ -253,16 +253,28 @@ function mat(p)
 	local ok, res = pcall(function()
 		for k in pairs(p) do
 			if not MAT_KEYS[k] then
-				fail("unknown parameter '" .. tostring(k) .. "' (allowed: color, metal, rough, emit, glow, name, tex, alpha, double)")
+				fail("unknown parameter '" .. tostring(k) .. "' (allowed: preset, color, metal, rough, emit, glow, name, tex, alpha, double)")
 			end
+		end
+		-- a style preset (the IR's palette) gives the defaults; color / rough / metal override it
+		local base = { color = "#b8b8b8", rough = 0.6, metal = 0 }
+		if p.preset ~= nil then
+			if type(p.preset) ~= "string" then
+				fail("'preset' must be a preset name such as \"oak\"")
+			end
+			local pr, msg = __ir_preset(p.preset)
+			if not pr then
+				fail((string.gsub(tostring(msg), "^preset: ", "")))
+			end
+			base = pr
 		end
 		local id = #MATS
 		local m = {
 			id = id,
-			name = p.name or ("mat" .. id),
-			color = color(p.color or "#b8b8b8", "color"),
-			metal = num(p.metal, 0, "metal", 0),
-			rough = num(p.rough, 0.6, "rough", 0),
+			name = p.name or p.preset or ("mat" .. id),
+			color = color(p.color or base.color, "color"),
+			metal = num(p.metal, base.metal, "metal", 0),
+			rough = num(p.rough, base.rough, "rough", 0),
 			emit = (p.emit ~= nil) and color(p.emit, "emit") or { 0, 0, 0 },
 			glow = num(p.glow, 1, "glow", 0),
 		}
@@ -330,7 +342,7 @@ end
 
 local COMMON = {
 	name = true, at = true, rot = true, scale = true, align = true,
-	mat = true, pivot = true, flat = true, children = true, uv = true, uvscale = true,
+	mat = true, pivot = true, flat = true, children = true, uv = true, uvscale = true, collide = true,
 }
 
 local function check_keys(p, allowed)
@@ -343,7 +355,7 @@ local function check_keys(p, allowed)
 			table.sort(names)
 			fail(
 				"unknown parameter '" .. k .. "' (allowed: " .. table.concat(names, ", ")
-					.. "; common: name, at, rot, scale, align, mat, pivot, flat, uv, uvscale)"
+					.. "; common: name, at, rot, scale, align, mat, pivot, flat, uv, uvscale, collide)"
 			)
 		end
 	end
@@ -409,6 +421,9 @@ local function make_node(p, geo, parts)
 	end
 	if p.flat ~= nil then
 		n.flat = bool(p.flat, false, "flat")
+	end
+	if p.collide ~= nil then
+		n.collide = bool(p.collide, true, "collide")
 	end
 	if p.uv ~= nil then
 		if p.uv ~= "auto" and p.uv ~= "box" and p.uv ~= "cyl" and p.uv ~= "sphere" and p.uv ~= "none" then
@@ -493,13 +508,18 @@ contact = ctor("contact", {}, function(p)
 	return n
 end)
 
-box = ctor("box", { size = true, bevel = true, bseg = true }, function(p)
-	return make_node(p, {
+box = ctor("box", { size = true, bevel = true, bseg = true, chamfer = true }, function(p)
+	local n = make_node(p, {
 		kind = "box",
 		size = nonneg(v3(p.size, 1, "size"), "size"),
 		bevel = num(p.bevel, 0, "bevel", 0),
 		bseg = num(p.bseg, 3, "bseg", 1, LIMIT.bseg),
+		chamfer = num(p.chamfer, 0, "chamfer", 0),
 	})
+	if p.bevel ~= nil and p.chamfer ~= nil and p.bevel > 0 and p.chamfer > 0 then
+		fail("give 'bevel' (rounded edges) or 'chamfer' (one flat 45° cut, 44 triangles), not both")
+	end
+	return n
 end)
 
 cyl = ctor("cyl", { r = true, r2 = true, h = true, seg = true, bevel = true, bseg = true, a = true, b = true }, function(p)

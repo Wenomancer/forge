@@ -49,9 +49,15 @@ pub fn estimate(geo: &Geo, path: &str) -> Result<u64> {
     let c = |x: f32, lo: usize, hi: usize, what: &str| count(x, lo, hi, &format!("{path}: {what}")).map(|n| n as u64);
     Ok(match geo {
         Geo::Group => 0,
-        Geo::Box { bevel, bseg, .. } => {
+        Geo::Box { bevel, bseg, chamfer, .. } => {
             let b = c(*bseg, 1, BSEG_MAX, "bseg")?;
-            if *bevel > 0.0 { 12 * (2 * b + 2) * (2 * b + 2) } else { 12 }
+            if *chamfer > 0.0 {
+                44
+            } else if *bevel > 0.0 {
+                12 * (2 * b + 2) * (2 * b + 2)
+            } else {
+                12
+            }
         }
         Geo::Cyl { seg, bevel, bseg, .. } => {
             let s = c(*seg, 3, SEG_MAX, "seg")?;
@@ -144,7 +150,8 @@ mod tests {
     fn real(g: &Geo) -> u64 {
         let tris = |m: crate::mesh::Mesh| (m.idx.len() / 3) as u64;
         match g {
-            Geo::Box { size, bevel, bseg } => tris(prims::rbox(Vec3::from_array(*size), *bevel, *bseg as usize)),
+            Geo::Box { size, chamfer, .. } if *chamfer > 0.0 => tris(prims::cbox(Vec3::from_array(*size), *chamfer)),
+            Geo::Box { size, bevel, bseg, .. } => tris(prims::rbox(Vec3::from_array(*size), *bevel, *bseg as usize)),
             Geo::Cyl { r1, r2, h, seg, bevel, bseg } => tris(prims::cyl(*r1, *r2, *h, *seg as usize, *bevel, *bseg as usize)),
             Geo::Sphere { r, seg } => tris(prims::sphere(*r, *seg as usize)),
             Geo::Capsule { r, h, seg } => tris(prims::capsule(*r, *h, *seg as usize)),
@@ -171,7 +178,8 @@ mod tests {
         let mut geos = Vec::new();
         for &bseg in &[1.0, 3.0, 8.0] {
             for &bevel in &[0.0, 0.05] {
-                geos.push(Geo::Box { size: [1.0, 0.5, 0.3], bevel, bseg });
+                geos.push(Geo::Box { size: [1.0, 0.5, 0.3], bevel, bseg, chamfer: 0.0 });
+                geos.push(Geo::Box { size: [1.0, 0.5, 0.3], bevel: 0.0, bseg, chamfer: bevel });
                 geos.push(Geo::Cyl { r1: 0.3, r2: 0.2, h: 1.0, seg: 24.0, bevel, bseg });
                 let star: Vec<[f32; 2]> = (0..10)
                     .map(|i| {

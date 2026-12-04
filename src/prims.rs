@@ -74,6 +74,99 @@ pub fn rbox(size: Vec3, bevel: f32, bseg: usize) -> Mesh {
     m
 }
 
+/// A box whose every edge is cut by one flat 45° chamfer, `c` wide along each face: 6 faces, 12 edge strips and
+/// 8 corner triangles (44 triangles), each flat. UVs are planar in metres like `rbox`'s; a chamfer takes the
+/// projection of the face it leans towards most.
+pub fn cbox(size: Vec3, c: f32) -> Mesh {
+    let h = size.abs() * 0.5;
+    let c = c.max(0.0).min(h.min_element());
+    if c <= 1e-7 {
+        return rbox(size, 0.0, 1);
+    }
+    let i = h - Vec3::splat(c);
+    let faces: [(Vec3, Vec3, Vec3); 6] = [
+        (Vec3::X, -Vec3::Z, Vec3::Y),
+        (-Vec3::X, Vec3::Z, Vec3::Y),
+        (Vec3::Y, Vec3::X, -Vec3::Z),
+        (-Vec3::Y, Vec3::X, Vec3::Z),
+        (Vec3::Z, Vec3::X, Vec3::Y),
+        (-Vec3::Z, -Vec3::X, Vec3::Y),
+    ];
+    // corner (sx, sy, sz): its three points, each pushed out to one face
+    let corner = |s: Vec3, axis: usize| -> Vec3 {
+        let mut p = s * i;
+        p[axis] = s[axis] * h[axis];
+        p
+    };
+    let mut m = Mesh::default();
+    let mut poly = |pts: &[Vec3], out: Vec3| {
+        let mut n = Vec3::ZERO;
+        for k in 0..pts.len() {
+            n += pts[k].cross(pts[(k + 1) % pts.len()]);
+        }
+        if n.length() < 1e-12 {
+            return; // a chamfer as wide as half a side leaves no face here
+        }
+        let mut pts = pts.to_vec();
+        if n.dot(out) < 0.0 {
+            pts.reverse();
+        }
+        let n = n.normalize() * n.dot(out).signum();
+        let (_, ud, vd) = faces.iter().copied().max_by(|a, b| a.0.dot(n).total_cmp(&b.0.dot(n))).unwrap();
+        let off = Vec2::new((ud.abs() * h).element_sum(), (vd.abs() * h).element_sum());
+        let ids: Vec<u32> = pts.iter().map(|&p| m.vert(p, n, Vec2::new(ud.dot(p), vd.dot(p)) + off)).collect();
+        for k in 1..ids.len() - 1 {
+            let (a, b, d) = (pts[0], pts[k], pts[k + 1]);
+            if (b - a).cross(d - a).length() > 1e-12 {
+                m.tri(ids[0], ids[k], ids[k + 1]);
+            }
+        }
+    };
+    let signs = |a: f32, b: f32, c: f32| Vec3::new(a, b, c);
+    // faces
+    for (n, ud, vd) in faces {
+        let axis = if n.x != 0.0 { 0 } else if n.y != 0.0 { 1 } else { 2 };
+        let pts: Vec<Vec3> = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)]
+            .iter()
+            .map(|&(u, v)| {
+                let s = n + ud * u + vd * v;
+                corner(s, axis)
+            })
+            .collect();
+        poly(&pts, n);
+    }
+    // edge strips: between the faces of axes a and b, along the third axis
+    for (a, b, e) in [(0usize, 1usize, 2usize), (1, 2, 0), (0, 2, 1)] {
+        for sa in [-1.0f32, 1.0] {
+            for sb in [-1.0f32, 1.0] {
+                let mut lo = Vec3::ZERO;
+                lo[a] = sa;
+                lo[b] = sb;
+                let mut hi = lo;
+                lo[e] = -1.0;
+                hi[e] = 1.0;
+                let out = {
+                    let mut o = Vec3::ZERO;
+                    o[a] = sa;
+                    o[b] = sb;
+                    o
+                };
+                poly(&[corner(lo, a), corner(hi, a), corner(hi, b), corner(lo, b)], out);
+            }
+        }
+    }
+    // corners
+    for sx in [-1.0f32, 1.0] {
+        for sy in [-1.0f32, 1.0] {
+            for sz in [-1.0f32, 1.0] {
+                let s = signs(sx, sy, sz);
+                poly(&[corner(s, 0), corner(s, 1), corner(s, 2)], s);
+            }
+        }
+    }
+    m
+}
+
 // ---------------------------------------------------------------- 2D helpers
 
 pub fn dedupe2(pts: &[Vec2], closed: bool) -> Vec<Vec2> {
@@ -626,6 +719,37 @@ mod tests {
         assert!((v - 6.0).abs() < 1e-4, "{v}");
         let vb = volume(&rbox(Vec3::new(1.0, 1.0, 1.0), 0.1, 4));
         assert!(vb > 0.95 && vb < 1.0, "{vb}");
+    }
+
+    #[test]
+    fn a_chamfered_box_is_closed_flat_and_44_triangles() {
+        use std::collections::HashMap;
+        for (size, c) in [(Vec3::new(1.0, 2.0, 3.0), 0.1f32), (Vec3::new(0.04, 1.0, 0.04), 0.02)] {
+            let m = cbox(size, c);
+            // closed: after welding equal positions every edge has exactly one partner running the other way
+            let key = |p: Vec3| ((p.x * 1e5).round() as i64, (p.y * 1e5).round() as i64, (p.z * 1e5).round() as i64);
+            let mut edges: HashMap<_, i32> = HashMap::new();
+            for t in m.idx.chunks_exact(3) {
+                for k in 0..3 {
+                    let (a, b) = (key(m.pos[t[k] as usize]), key(m.pos[t[(k + 1) % 3] as usize]));
+                    *edges.entry((a, b)).or_default() += 1;
+                    *edges.entry((b, a)).or_default() -= 1;
+                }
+            }
+            assert!(edges.values().all(|&n| n == 0), "open or doubled edges at {size}");
+            // flat: each corner's normal is its triangle's normal
+            for t in m.idx.chunks_exact(3) {
+                let (a, b, d) = (m.pos[t[0] as usize], m.pos[t[1] as usize], m.pos[t[2] as usize]);
+                let n = (b - a).cross(d - a).normalize();
+                assert!(t.iter().all(|&i| m.nrm[i as usize].dot(n) > 0.9999));
+            }
+        }
+        let m = cbox(Vec3::new(1.0, 2.0, 3.0), 0.1);
+        assert_eq!(m.tri_count(), 44);
+        // the box less 12 edge prisms (c^2/2 per metre between the corners) and 8 corners (5/6 c^3 each)
+        let exact = 6.0 - 0.005 * (4.0 * 0.8 + 4.0 * 1.8 + 4.0 * 2.8) - 8.0 * 5.0 / 6.0 * 0.001;
+        assert!((volume(&m) - exact).abs() < 1e-4, "{} vs {exact}", volume(&m));
+        assert_eq!(cbox(Vec3::ONE, 0.0).tri_count(), 12);
     }
 
     #[test]

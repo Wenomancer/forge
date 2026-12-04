@@ -26,6 +26,7 @@ Conventions: meters, **Y up**, the asset's **front faces +Z**, ground is y = 0. 
 | `mat` | material from `mat{}` or a color (`"#aa7744"`, `"wood"`, `{r,g,b}`) — inherited by children |
 | `pivot` | `"center"` (default), `"bottom"` (bottom centre at the origin: easy stacking), `"top"`, `"bbox"` |
 | `flat` | `true` = faceted low-poly shading |
+| `collide` | `false` = this node and everything under it gets no collision piece in `forge pack` (leaves, cloth, small trim) |
 | `uv` | texture coordinates: `"auto"` (default: the primitive's own UVs; sculpts get `"box"`), `"box"`, `"cyl"` (around local Y, seam at the back), `"sphere"`, `"none"` |
 | `uvscale` | metres per texture repeat (1): same value on every part = same texel density |
 | children | any node can hold child nodes in its list part: `box{ size = 1, sphere{ r = 0.1, at = {0, 0.6, 0} } }` |
@@ -36,6 +37,10 @@ local wood  = mat{ color = "#9a6a3a", rough = 0.8 }
 local steel = mat{ color = "steel", metal = 1, rough = 0.3 }
 local lamp  = mat{ color = "#ffe9b0", emit = "#ffd27a", glow = 3 }
 ```
+Style presets (the same palette as IR files, so a set of assets matches): `mat{ preset = "oak" }`, with any of
+`color`, `rough`, `metal` overriding it (`mat{ preset = "stone", color = "#9a958c" }`); the material is named after
+the preset unless `name` is given. Presets: aged_plaster, white_plaster, stone, dark_stone, sandstone, brick,
+red_tiles, slate, thatch, dark_wood, oak, pine, painted_green, painted_blue, glass, iron.
 Color names: white black grey gray darkgrey red darkred green darkgreen blue navy yellow orange brown tan
 wood darkwood gold silver iron steel copper bronze stone sand skin fur leaf grass water pink purple cyan cream bone.
 Textured, alpha-cut materials (for cards, below): `mat{ color = "#c48b42", tex = { kind = "hair", strands = 110,
@@ -47,7 +52,7 @@ alphaMode MASK, doubleSided.
 ## Primitives (all centred on their origin unless `pivot` says otherwise)
 | constructor | parameters (defaults) |
 |---|---|
-| `box{}` | `size` (1), `bevel` (0, rounded edge radius), `bseg` (3) |
+| `box{}` | `size` (1), `bevel` (0, rounded edge radius), `bseg` (3), or `chamfer` (0: one flat 45° cut this wide on every edge, 44 triangles, the low-poly edge; `forge pack`'s lower levels drop it: 12 triangles) |
 | `cyl{}` | `r`, `h`, `r2` (= r, top radius), `seg` (32), `bevel`, `bseg`; or `a`, `b` endpoints instead of `h`/`at` |
 | `cone{}` | `r`, `h`, `r2` (0), `seg`; or `a`, `b` |
 | `sphere{}` | `r` (0.5), `seg` (32) |
@@ -263,10 +268,15 @@ like `build`), into `<out>/<name>/`:
   level: `tris`, `target`, `met`, `draw_calls`, `silhouette`, `picture_diff` (mean colour change, 0..1) and what
   was dropped; a level that cannot reach its target says why in `notes`.
 - `<name>_collision.glb`: convex pieces, one node each named `<name>_col_NN-convcolonly` (Godot imports each as a
-  static convex shape; in Unity give each a convex MeshCollider). Parts thinner than 0.25 m (frames, timber,
-  railings) get none; a convex part is its own piece, any other the hull of its extreme points (at most 124
-  triangles), cut along its longest side while it fills under 60 % of its hull (a trunk with branches); a piece
-  inside another is left out. Rest pose only.
+  static convex shape; in Unity give each a convex MeshCollider: every piece has at most 250 triangles). A part
+  0.25 m thick or more gets its own pieces: a convex part is its own piece, any other the hull of its extreme
+  points (at most 124 triangles), cut along its longest side while it fills under 60 % of its hull (a trunk with
+  branches). A thinner part lying all along on those pieces (frames, timber, sills) gets none; other thin parts
+  that touch share one hull (a table, a fence, a railing). Neighbouring pieces then merge while the hull of the
+  two holds both (to 5 cm) and only fills gaps shallower than 0.15 m (the stones of a wall become a block; the
+  space under a balcony stays open); pieces that move differently never merge, and a piece inside another is left
+  out. Parts under
+  `collide = false` get none. Rest pose only; `asset.json` lists each piece and counts what happened.
 - `thumbnail.png` (512, 3/4 view, transparent), `preview.png` (every level and the collision side by side),
   the source (`<name>.ir.json` normalized, or the `.luau`), `asset.json` (units, axes, size, materials, levels,
   collision, check summary, source hash, license; textures are embedded in the .glb files), `quality.json` (the
