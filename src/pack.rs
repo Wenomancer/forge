@@ -9,11 +9,14 @@
 //!   the thinnest details are dropped, a whole thickness class at a time so symmetric facades stay
 //!   symmetric. Every level's silhouette is measured against LOD0 (mask overlap from three views); a level
 //!   that would fall under `MIN_IOU` gets its last dropped class back.
-//! - `<name>_collision.glb`: convex pieces of the parts thick enough to stop a player (frames, timber and
-//!   railings get none); a convex part is its own piece, any other the hull of its extreme points, cut in
-//!   two along its longest side while it fills too little of its hull (a tree trunk with its branches); a
-//!   piece inside another one is left out. Nodes are named for Godot's `-convcolonly` import hint (each
-//!   becomes a static convex shape); elsewhere they are plain meshes. Pieces are in the rest pose.
+//! - `<name>_collision.glb`: convex pieces a player meets. A part thick enough to stop one is its own piece if
+//!   convex, else the hull of its extreme points, cut in two along its longest side while it fills too little
+//!   of its hull (a tree trunk with its branches). Thin parts lying on those pieces (frames, timber) get none;
+//!   other thin parts that touch share one hull (a table, a fence, a railing). Neighbouring pieces then merge
+//!   while the hull of the pair holds both and fills only shallow gaps (wall courses: yes; the space under a
+//!   balcony: no); a piece inside another one is left out, and `collide = false` parts get none. Nodes are
+//!   named for Godot's `-convcolonly` import hint (each becomes a static convex shape); elsewhere they are
+//!   plain meshes. Pieces are in the rest pose.
 //! - `thumbnail.png`, `preview.png` (every level and the collision side by side), the source (the
 //!   normalized IR, or the scene), `asset.json` (metadata), `quality.json` (the full check report) and
 //!   `LICENSE.txt`.
@@ -1169,7 +1172,7 @@ pub fn pack(
         } else {
             let file = format!("{name}_collision.glb");
             crate::gltf::write_glb(&cb, &dir.join(&file))?;
-            tiles.push((tile(&rd, &cb, frame, 0)?, format!("collision {} convex pieces", pieces.len())));
+            tiles.push((tile(&rd, &cb, frame, 0)?, format!("collision {} convex piece{}", pieces.len(), if pieces.len() == 1 { "" } else { "s" })));
             json!(file)
         };
         Some(json!({
@@ -1193,7 +1196,7 @@ pub fn pack(
     let big = rd.render(&sc, &cam, 1024, 1024, &render::Opts { mode: 0, wire: false, grid: false, exposure: 1.0, transparent: Some(0.35), light: None })?;
     image::imageops::resize(&big, 512, 512, image::imageops::FilterType::Triangle).save(dir.join("thumbnail.png"))?;
     // every level and the collision proxy side by side, for a person to look at
-    let footer = vec![format!("{name}: {} level(s) of detail{}", lods.len(), if o.collision { " + collision proxy" } else { "" })];
+    let footer = vec![format!("{name}: {} level{} of detail{}", lods.len(), if lods.len() == 1 { "" } else { "s" }, if o.collision { " + collision proxy" } else { "" })];
     crate::sheet::compose(&tiles, tiles.len() as u32, &footer).save(dir.join("preview.png"))?;
     settle(report, b, &lods, col.as_ref().map(|c| c["pieces"].as_u64().unwrap_or(0) as usize));
     // the source, the quality report, the license
