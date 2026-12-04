@@ -1,5 +1,7 @@
 # Yapılacaklar
 
+> [!warning] forge 2026-12-04'te donduruldu (sahibin onayı). Aşağıdaki açık maddeler bekliyor; yeniden açma tetikleyicileri `00 Başlangıç`'ta. Asset işi: `~/desktop_local/blender-kit`.
+
 ## Rehber (2026-12-04): sıradaki adımlar, sahibin onayıyla
 - [x] **1. Kaynak bütçesi + hata kodları + geçersiz girdi testleri** (2026-12-04): `seg = 100000` 10 ms / 13 MB'ta E_BUDGET; 40/40 test; 5 örnek + ev glb ve rapor byte düzeyinde aynı
 - [x] 2. Sürümlü JSON IR v1 + ilk bina üreticisi (rehberin ev YAML'ı) + ilişki kontrolleri (2026-12-04)
@@ -19,7 +21,7 @@
   - [ ] Benchmark'ın AI adımı: aynı 8 isteğe cevabı Claude yazsın, düzeltme sayısı ve süre ölçülsün (şu an cevaplar elle, `fix_count` ölçülmedi)
   - [ ] **Önerilen deney (sahibin "iyi çalışsın" yönü, sahibin onayıyla):** bir üreteç ailesi (kaya seti ya da tavern mobilyası) + 20 varyasyon. Geçme: 20/20 teknik kontrol, toplam < 1 saat, kör A/B'de CC0 insan yapımı paketlere (Kenney, Quaternius, KayKit) karşı ≥ %40 tercih (sahip hariç 3+ kişi)
   - [x] Blender karşılaştırması (2026-12-04, karar 5): `bench/blender-baseline/measure.py`, sandalye + varil + taş duvar, iki taraf aynı ölçülerle, kör A/B sayfası + ayrı anahtar (`bench/results/2026-12-04-blender-baseline*`)
-  - [ ] İnsan tercihi (sahip soruyor, 2026-12-04): `Görseller/2026-12-04 kör test 1 sandalye / 2 fıçı / 3 taş duvar / hepsi bir arada.png` (solda forge = A, sağda Blender = B, sahibin seçimi; isim yok). forge'un modellerini görmemiş kişilere, soru başına A ya da B. Sayılar `bench/results/2026-12-04-blender-baseline-survey.json` → `answers`, `people`. Okuma kuralı cevaplardan önce yazıldı: soru başına ve toplamda A ≥ %40 ise forge elle ayarlanmış Blender cevabına karşı tutunuyor; 5 kişiden az = yalnızca ipucu. Sol taraf A'ya biraz avantaj verir
+  - [ ] İnsan tercihi (sahip soruyor, 2026-12-04; donma kararından sonra isteğe bağlı): `Görseller/2026-12-04 kör test 1 sandalye / 2 fıçı / 3 taş duvar / hepsi bir arada.png` (solda forge = A, sağda Blender = B, sahibin seçimi; isim yok). forge'un modellerini görmemiş kişilere, soru başına A ya da B. Sayılar `bench/results/2026-12-04-blender-baseline-survey.json` → `answers`, `people`. Okuma kuralı cevaplardan önce yazıldı: soru başına ve toplamda A ≥ %40 ise forge elle ayarlanmış Blender cevabına karşı tutunuyor; 5 kişiden az = yalnızca ipucu. Sol taraf A'ya biraz avantaj verir
   - [ ] **forge taş duvarı (karşılaştırmanın bulduğu):** gövdenin %10'u ışık geçiriyor (14 mm derzler + duvarı boydan geçen pahlar), tekrar edince %20,7 + dikiş. Cevapta derzleri kapat, duvar boyunca giden kenarları keskin bırak, profili 3 m döngüde kur (dişli uçlar)
   - [ ] Motora iki kontrol: `repeat = 3.0` diyen sahnede uç uca ekleme dikişi ve boşluğu; duvar gibi varlıklarda içinden geçen ışık oranı. Benchmark bunları raporlasın
   - [ ] Bitki malzeme ön ayarları (`needles`, `leaves`, `bark`): çamın yeşilleri elle yazıldı

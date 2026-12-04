@@ -87,3 +87,9 @@
   - Aynı ölçüm forge'un duvar cevabında da kusur buldu: gövdenin %10,0'u ışık geçiriyor, iki kopyanın birleştiği yerde %20,7 ve dikiş görünüyor. forge'un kontrolü bunu ölçmüyordu.
   - forge'un artısı: LOD, collision, malzemeye göre birleşme (sandalye 2 draw call; Blender'da 20), Unity/Godot testi ve daha az kod (yardımcılar motorda). Blender'ın artısı: genel araç, her şey mümkün. Ama her kontrolü yazmak gerekiyor (151 satır yardımcı).
 - 2026-12-04 — **Sahibin yönü:** "biz iyi çalışan bir şey yapalım, iyi olan her şey para eder, gerisi pazarlama". forge için önce kalite; pazar araştırması sonra. "İyi"yi biz değil, kör testte insanlar söyler. İlk müşteri kendi oyunlarımız.
+- 2026-12-04 — **forge donduruldu; asset işi Blender kitine geçti (sahip onayladı: "olur hacı onaylıyorum").**
+  - Neden: aynı isteklerde Blender sahibin gözünde ya daha iyi ya da yakın. İki cevabı da Claude yazdı, aynı tasarım ikisinde de kurulabilir, yani görünüşü motor değil tasarım belirliyor. forge'un ölçülen artıları (destek ve ilişki kontrolleri, LOD + collision paketi, Unity/Godot testleri, benchmark) Blender'a taşınabilir; kontroller bir günde yardımcılarla birlikte 151 satırda taşındı. Blender'ın tavanı (doku, UV, Geometry Nodes, organik) forge'un yetişemeyeceği kadar yüksek.
+  - Ne kaldı: repo olduğu gibi duruyor (silinen yok, 73 test geçiyor). Yeniden açma tetikleyicileri `00 Başlangıç`'ta.
+  - Kit: `~/desktop_local/blender-kit`, bundan sonra oyun varlıklarının yolu (sahip: "blender kitini ön plana çıkaralım ve kullanalım bundan sonra"). `blender-work` skill'inin başında ve global talimatlarda.
+  - Ders: önce bedava ana akım aracı aynı işte ölç, sonra motor yaz. Rehberde bu karşılaştırma §7'deydi; ilk adım olmalıydı.
+  - Kör test (sahip soruyor) artık bu karar için şart değil: iki tasarımı kıyaslıyor, iki motoru değil.

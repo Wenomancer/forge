@@ -1,20 +1,11 @@
 # forge — Başlangıç
 
-> [!summary] Sahip için 1 dakikalık özet (2026-12-04 öğlen)
-> **Bekleyen beş kararı sen bana bıraktın; verdim ve uyguladım:**
-> 1. **Evin uzak seviyesinde ahşap çatkı kalıyor**, kart olarak (duvara yaslanan ince parçanın yalnız dış yüzü). Uzak seviye 304 üçgen, çatkının tamamı duruyor (eskisi 296'ydı ve çatkı yoktu). Üstüne **kapalı yüz silme**: başka parçanın içinde kalan yüz hiç yazılmıyor. Ev 1.520 → 970 üçgen, sandık 3.456 → 2.584; görüntü birebir aynı (ışın testi 0 fark).
-> 2. **LOD politikası:** üsttekinin %75'inden fazlasını tutacak seviye yapılmıyor; kopya seviye yok, seviye sayısı varlığa uyuyor. LOD hedefleri **1/8 → 6/8**. Çit ve çam hâlâ hedefin üstünde; impostor sonraki iş.
-> 3. **Unity testi yapıldı:** Unity 6 + glTFast, 8 paketin hepsi geçti. Test 3 gerçek hata buldu, düzeltildi.
-> 4. **Unity editör betiği:** `tools/unity/ForgePack.cs`, paketten tek tıkla prefab (LODGroup, collider, animasyon controller'ı).
-> 5. **Blender karşılaştırması:** sandalye, varil, taş duvar; Blender arayüzsüz, aynı ölçüler. Blender'ın ilk çıktıları geçerli glb ama havada parçalar, açık kenarlar ve ışık geçiren duvar vardı (forge bunları kendiliğinden yakalıyor). Düzeltmelerden sonra temiz. **Karşılaştırma forge'un duvarında da kusur buldu:** gövdenin %10'u ışık geçiriyor, tekrar edince dikiş var. forge'un artısı: LOD, collision, 2–4 draw call (Blender'da 7–64), daha kısa kod.
->
-> **Senin yönün (kayıtlı):** "iyi çalışan bir şey yapalım". "İyi"yi kör testte insanlar söyleyecek.
->
-> **Bakılacak görseller** (`Görseller/`): `2026-12-04 Blender karşılaştırması kör A-B.png` (anahtar `bench/results/2026-12-04-blender-baseline-ab-key.json`; seçmeden açma) · `2026-12-04 taş duvar tekrar dikişi forge ve Blender.png` · `2026-12-04 LOD kartlar ve kapalı yüzler.png` · `2026-12-04 Unity prefab LOD ve collision.png` · `2026-12-04 benchmark seti v1 LOD kuralı.png` · `2026-12-04 Blender cevapları beş yön.png`
->
-> **Senin kararın:**
-> (1) Kör test: soru resimleri hazır (`Görseller/2026-12-04 kör test …`, solda forge = A, sağda Blender = B, isim yok). Sen soruyorsun; sayıları bana yaz, kayda ben geçireyim.
-> (2) Sıradaki: forge'un taş duvarını düzeltip motora "uç uca ekleme" ve "ışık geçirme" kontrollerini koymak mı, yoksa önerdiğim üreteç ailesi deneyi mi (20 varyasyon, CC0 paketlere karşı kör A/B)? Benim önerim: önce duvar ve kontroller (kısa, kendi kusurumuz), sonra deney.
+> [!summary] Durum (2026-12-04): forge donduruldu, asset işi Blender kitinde
+> **Sahip onayladı.** Aynı isteklerde Blender sahibin gözünde ya daha iyi ya da yakın çıktı (karşılaştırma `bench/results/2026-12-04-blender-baseline.md`, resimler `Görseller/2026-12-04 kör test …`). Görünüşü motor değil tasarım belirliyor; forge'un artıları (kontroller, LOD + collision paketi, Unity/Godot testleri) Blender'a taşınabiliyor.
+> **Asset işi artık Blender kitiyle:** `~/desktop_local/blender-kit` (Blender arayüzsüz; `kit.py build | check | look | seethrough | selftest`). forge'un destek kuralı ve ışık geçirme ölçümü oraya taşındı, yanına açık kenar (kaynaklamadan sonra), zemin, bütçe ve ölçü kontrolleri eklendi.
+> forge'da hiçbir şey silinmedi: derleniyor, 73 test geçiyor. **Yeniden açma tetikleyicileri:** (1) bir oyun çok sayıda varlığı LOD + collision ile hızlıca isterse, pack fikirlerini (kapalı yüz, kart, %75 kuralı) Blender çıktısına taşı; (2) binlerce hızlı render isteyen bir deney (ters modelleme) gelirse forge'un render'ı; (3) kör testte insanlar forge'a özgü bir üstünlük gösterirse.
+> **Ders:** önce bedava ana akım aracı aynı işte ölç, sonra motor yaz.
+> **Public:** denetim yapıldı (geçmişte anahtar, şifre, token yok; dosyalarda ev yolu ya da başka proje adı yok; 57 commit'in yazar e-postası sahibin gmail'i). Öneri: eski repo'yu açmak yerine temiz anlık görüntüyle yeni public repo. Sahibin onayını bekliyor.
 
 Yalnızca terminalden, AI (Claude Code) ile sürülen kendi 3D motorumuz. Blender yok, el ile düzenleme yok:
 sahne bir `.luau` betiği, motor onu modele, glb'ye, görüntüye ve videoya çevirir.
