@@ -3,12 +3,18 @@
 //! - `<name>_LOD0.glb`: the parts merged by material into one node and one mesh with a primitive per
 //!   material, so draw calls = materials (the guide's house: 127 parts, 6 draw calls). An animated asset is
 //!   merged per anchor instead: the root and every node an animation moves keep a node, each with the parts
-//!   that move with it (the chest: 37 parts, 12 draw calls, its clips intact).
+//!   that move with it (the chest: 37 parts, 12 draw calls, its clips intact). A face that a closed part of
+//!   the same anchor covers is left out (`faces`): sample points spread over it, pushed `FLUSH` out, all lie
+//!   inside the other part (winding number), so no camera can see it (the house: 550 of 1520 triangles).
 //! - `<name>_LOD1.glb`, ...: each level aims at a fraction of LOD0's triangles. The asset is made again with
-//!   its sculpts, fur and round primitives at that share of their triangles (UVs made fresh, so kept); then
-//!   the thinnest details are dropped, a whole thickness class at a time so symmetric facades stay
-//!   symmetric. Every level's silhouette is measured against LOD0 (mask overlap from three views); a level
-//!   that would fall under `MIN_IOU` gets its last dropped class back.
+//!   its sculpts, fur and round primitives at that share of their triangles (UVs made fresh, so kept). Then
+//!   `plan` decides per part (`Keep`): thin parts lying on thick ones become cards (their outer faces only,
+//!   at most `CARD_DEPTH` proud), thinnest first; then the thinnest details are dropped, a whole thickness
+//!   class at a time so symmetric facades stay symmetric, and a card goes with what it lies on. What a level
+//!   drew as a card or dropped stays so below it. Every level's silhouette is measured against LOD0 (mask
+//!   overlap from three views); a level that would fall under `MIN_IOU` gets its last step back. A level
+//!   that would keep more than `LOD_STEP` of the level above is not made, nor any after it (a note says
+//!   why, and a scene's `lod_levels` constraint reports the shortfall as a soft warning).
 //! - `<name>_collision.glb`: convex pieces a player meets. A part thick enough to stop one is its own piece if
 //!   convex, else the hull of its extreme points, cut in two along its longest side while it fills too little
 //!   of its hull (a tree trunk with its branches). Thin parts lying on those pieces (frames, timber) get none;
@@ -84,6 +90,17 @@ const MERGE_COVER: f32 = 0.05;
 const MERGE_GRID: (usize, usize) = (6, 32);
 /// A lower level keeps at least this much of LOD0's silhouette (intersection over union of the masks).
 const MIN_IOU: f32 = 0.9;
+/// A level is made only while it keeps at most this share of the level above's triangles (else it is a near copy).
+const LOD_STEP: f32 = 0.75;
+/// A face is covered when the space this far in front of it lies inside another part (2 mm).
+const FLUSH: f32 = 0.002;
+/// Spacing of the points a face is tested at.
+const FLUSH_STEP: f32 = 0.15;
+/// A part lying on others is drawn as a card at a distance when it stands at most this far out of them.
+const CARD_DEPTH: f32 = 0.1;
+/// A face rests on a part when this share of the points in front of it lie inside that part (a beam whose ends
+/// reach past a wall's corners still lies on the wall).
+const REST: f32 = 0.6;
 /// Details thicker than this (m, and than 6 % of the asset's largest size) are never dropped.
 const DROP_MAX: f32 = 0.5;
 const MASK: u32 = 160;
@@ -153,15 +170,19 @@ fn concat(ms: &[Mesh]) -> Mesh {
 }
 
 /// A one-node asset: the kept parts in world space, one primitive per material (cards apart).
-fn merged(b: &Built, keep: &[bool], name: &str) -> Built {
+fn merged(b: &Built, f: &Faces, keep: &[Keep], name: &str) -> Built {
     let worlds = b.rest();
     let mut keys: Vec<(usize, bool)> = Vec::new();
     let mut groups: Vec<Vec<Mesh>> = Vec::new();
     for (pi, p) in b.parts.iter().enumerate() {
-        if !keep[pi] {
+        if keep[pi] == Keep::Drop {
             continue;
         }
-        for s in p.subs.iter().filter(|s| !s.mesh.idx.is_empty()) {
+        for (si, s) in p.subs.iter().enumerate().filter(|(_, s)| !s.mesh.idx.is_empty()) {
+            let m = f.cut(pi, si, keep, b.sub_world(pi, s, &worlds));
+            if m.idx.is_empty() {
+                continue;
+            }
             let k = (s.mat, s.card);
             let i = match keys.iter().position(|x| *x == k) {
                 Some(i) => i,
@@ -171,7 +192,7 @@ fn merged(b: &Built, keep: &[bool], name: &str) -> Built {
                     keys.len() - 1
                 }
             };
-            groups[i].push(b.sub_world(pi, s, &worlds));
+            groups[i].push(m);
         }
     }
     let subs: Vec<Sub> = keys
@@ -183,13 +204,14 @@ fn merged(b: &Built, keep: &[bool], name: &str) -> Built {
             s
         })
         .collect();
-    single(b, name, vec![Part { name: name.to_string(), path: name.to_string(), kind: "merged", world: Mat4::IDENTITY, subs, skin: None, collide: true }], false)
+    // the node keeps the asset's name in every level (engines match levels by node name); the file says which level
+    single(b, name, vec![Part { name: b.name.clone(), path: b.name.clone(), kind: "merged", world: Mat4::IDENTITY, subs, skin: None, collide: true }], false)
 }
 
 /// An animated (rigid) asset with its parts merged per anchor and material. The anchors are the root and
 /// every node an animation moves; a part joins its nearest anchor (itself or above) in that anchor's own
 /// frame. The nodes between the root and the moving ones stay, with their transforms; every other node goes.
-fn anchored(b: &Built, keep: &[bool], name: &str) -> Built {
+fn anchored(b: &Built, f: &Faces, keep: &[Keep], name: &str) -> Built {
     use crate::build::{Channel, Clip};
     use std::collections::{BTreeMap, HashMap, HashSet};
     let moving: HashSet<usize> = b.clips.iter().flat_map(|c| c.channels.iter().map(|ch| ch.node)).collect();
@@ -220,13 +242,16 @@ fn anchored(b: &Built, keep: &[bool], name: &str) -> Built {
     let worlds = b.rest();
     let mut groups: BTreeMap<usize, Vec<((usize, bool), Vec<Mesh>)>> = BTreeMap::new();
     for (a, pi) in owned {
-        if !keep[pi] {
+        if keep[pi] == Keep::Drop {
             continue;
         }
         let to_anchor = b.node_rest[a].inverse();
         let g = groups.entry(a).or_default();
-        for s in b.parts[pi].subs.iter().filter(|s| !s.mesh.idx.is_empty()) {
-            let mut m = b.sub_world(pi, s, &worlds);
+        for (si, s) in b.parts[pi].subs.iter().enumerate().filter(|(_, s)| !s.mesh.idx.is_empty()) {
+            let mut m = f.cut(pi, si, keep, b.sub_world(pi, s, &worlds));
+            if m.idx.is_empty() {
+                continue;
+            }
             m.transform(&to_anchor);
             let k = (s.mat, s.card);
             match g.iter_mut().find(|(x, _)| *x == k) {
@@ -296,12 +321,12 @@ fn anchored(b: &Built, keep: &[bool], name: &str) -> Built {
 }
 
 /// A level of the pack: static assets as one node, animated ones per anchor.
-fn level(b: &Built, keep: &[bool], name: &str) -> Built {
-    if b.clips.is_empty() { merged(b, keep, name) } else { anchored(b, keep, name) }
+fn level(b: &Built, f: &Faces, keep: &[Keep], name: &str) -> Built {
+    if b.clips.is_empty() { merged(b, f, keep, name) } else { anchored(b, f, keep, name) }
 }
 
-/// A built asset from ready parts: one node per part under a root group, or the one part itself as the
-/// root unless `group`.
+/// A built asset named `name` from ready parts: one node per part under a root group named `name`, or the one
+/// part itself as the root (with its own name) unless `group`.
 fn single(b: &Built, name: &str, parts: Vec<Part>, group: bool) -> Built {
     let node = |id: usize, name: &str, part: Option<usize>| ExNode {
         id,
@@ -317,7 +342,7 @@ fn single(b: &Built, name: &str, parts: Vec<Part>, group: bool) -> Built {
         children: Vec::new(),
     };
     let root = if parts.len() == 1 && !group {
-        node(0, name, Some(0))
+        node(0, &parts[0].name, Some(0))
     } else {
         let mut r = node(0, name, None);
         r.children = parts.iter().enumerate().map(|(i, p)| node(i + 1, &p.name, Some(i))).collect();
@@ -399,35 +424,93 @@ fn num(x: f32, places: i32) -> Value {
     json!(((x as f64) * p).round() / p)
 }
 
-/// The parts kept at a level: thickness classes dropped thinnest first until `target` triangles, none
-/// thicker than `max_drop`. Returns the keep flags and the thickness classes dropped, in order.
-fn drop_plan(b: &Built, target: usize, max_drop: f32) -> (Vec<bool>, Vec<Vec<usize>>) {
-    let th: Vec<f32> = b.parts.iter().map(thickness).collect();
-    let tris: Vec<usize> = b.parts.iter().map(part_tris).collect();
-    let mut total: usize = tris.iter().sum();
-    let mut order: Vec<usize> = (0..b.parts.len()).filter(|&i| tris[i] > 0).collect();
-    order.sort_by(|&a, &c| th[a].total_cmp(&th[c]).then(a.cmp(&c)));
-    let mut keep = vec![true; b.parts.len()];
-    let mut classes = Vec::new();
-    let mut i = 0;
-    while total > target && i < order.len() && th[order[i]] <= max_drop {
-        let t0 = th[order[i]];
-        let mut class = Vec::new();
-        while i < order.len() && th[order[i]] - t0 <= 0.001 {
-            class.push(order[i]);
-            i += 1;
+/// A card goes with what it lies on (it would float): returns the cards that went.
+fn unsupported(f: &Faces, keep: &mut [Keep]) -> Vec<usize> {
+    let mut gone = Vec::new();
+    loop {
+        let before = gone.len();
+        for p in 0..keep.len() {
+            if keep[p] == Keep::Card && f.card[p].as_ref().is_some_and(|c| c.on.iter().any(|&o| keep[o] == Keep::Drop)) {
+                keep[p] = Keep::Drop;
+                gone.push(p);
+            }
         }
-        // never the last parts standing
-        if class.len() == keep.iter().filter(|k| **k).count() {
+        if gone.len() == before {
+            return gone;
+        }
+    }
+}
+
+/// Parts grouped by thickness (within 1 mm), thinnest first.
+fn classes(b: &Built, mut ps: Vec<usize>) -> Vec<Vec<usize>> {
+    let th: Vec<f32> = ps.iter().map(|&p| thickness(&b.parts[p])).collect();
+    let mut order: Vec<usize> = (0..ps.len()).collect();
+    order.sort_by(|&x, &y| th[x].total_cmp(&th[y]).then(ps[x].cmp(&ps[y])));
+    let mut out: Vec<Vec<usize>> = Vec::new();
+    let mut t0 = f32::MIN;
+    for i in order {
+        if out.is_empty() || th[i] - t0 > 0.001 {
+            out.push(Vec::new());
+            t0 = th[i];
+        }
+        out.last_mut().unwrap().push(ps[i]);
+    }
+    ps.clear();
+    out
+}
+
+/// What a level draws of each part to land under `target` triangles: the thinnest parts lying flat on others
+/// become cards first, a thickness class at a time (symmetric facades stay symmetric); then the thinnest classes
+/// go, those with whole parts before those of cards only, while thinner than `max_drop`, never the last parts
+/// standing. `was`: the level above's
+/// choice (what it drew as a card or left out is not drawn whole again). Returns the choice and the dropped
+/// classes in order, each part with what it was before (to give back).
+fn plan(b: &Built, f: &Faces, target: usize, max_drop: f32, was: Option<&[Keep]>) -> (Vec<Keep>, Vec<Vec<(usize, Keep)>>) {
+    let n = b.parts.len();
+    let mut keep = vec![Keep::Whole; n];
+    if let Some(w) = was {
+        for p in 0..n {
+            keep[p] = match w[p] {
+                Keep::Whole => Keep::Whole,
+                Keep::Card if f.card[p].is_some() => Keep::Card,
+                _ => Keep::Drop,
+            };
+        }
+        unsupported(f, &mut keep);
+    }
+    for class in classes(b, (0..n).filter(|&p| keep[p] == Keep::Whole && f.card[p].is_some()).collect()) {
+        if f.tris(b, &keep) <= target {
             break;
         }
-        for &p in &class {
-            keep[p] = false;
-            total -= tris[p];
+        for p in class {
+            if f.card[p].as_ref().is_some_and(|c| c.on.iter().all(|&o| keep[o] != Keep::Drop)) {
+                keep[p] = Keep::Card;
+            }
         }
-        classes.push(class);
     }
-    (keep, classes)
+    // whole details go before cards (a card shows a part's whole face for two triangles); a thickness class goes
+    // as one, its cards with it
+    let mut dropped = Vec::new();
+    let (wholes, cards): (Vec<Vec<usize>>, Vec<Vec<usize>>) = classes(b, (0..n).filter(|&p| keep[p] != Keep::Drop && part_tris(&b.parts[p]) > 0).collect())
+        .into_iter()
+        .partition(|c| c.iter().any(|&p| keep[p] == Keep::Whole));
+    for list in [wholes, cards] {
+        for class in list {
+            if f.tris(b, &keep) <= target || thickness(&b.parts[class[0]]) > max_drop {
+                break;
+            }
+            if class.len() == keep.iter().filter(|k| **k != Keep::Drop).count() {
+                break;
+            }
+            let mut gave: Vec<(usize, Keep)> = class.iter().map(|&p| (p, keep[p])).collect();
+            for &p in &class {
+                keep[p] = Keep::Drop;
+            }
+            gave.extend(unsupported(f, &mut keep).into_iter().map(|p| (p, Keep::Card)));
+            dropped.push(gave);
+        }
+    }
+    (keep, dropped)
 }
 
 fn is_convex(m: &Mesh) -> bool {
@@ -739,6 +822,275 @@ fn part_anchors(b: &Built) -> Vec<usize> {
     out
 }
 
+/// What a level draws of a part.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Keep {
+    Whole,
+    /// only its card: the faces looking away from what it lies on
+    Card,
+    Drop,
+}
+
+/// A part lying flat on others (timber on a wall): the faces that look away from them, for distant levels.
+struct Card {
+    /// per sub, the triangles drawn
+    tris: Vec<Vec<u32>>,
+    count: usize,
+    /// what it lies on: a card goes when they go
+    on: Vec<usize>,
+}
+
+/// The faces of a built asset nobody can see, and each part's card. A face is covered when the space just in
+/// front of it lies inside another closed part of the same rigid piece (the back of a beam on a wall, the faces
+/// between stacked stones, the end of a rail inside a post); a level leaves it out while that part is drawn
+/// whole. Parts that move apart in a clip never cover each other. A part's card: its faces looking away from the
+/// side it rests on (covered, or mostly: `REST`), when it stands out of that side at most `CARD_DEPTH`.
+struct Faces {
+    /// per part, per sub: (triangle, the parts filling the space in front of it)
+    hid: Vec<Vec<Vec<(u32, Vec<usize>)>>>,
+    card: Vec<Option<Card>>,
+}
+
+impl Faces {
+    fn covered(cov: &[usize], keep: &[Keep]) -> bool {
+        cov.iter().any(|&c| keep[c] == Keep::Whole)
+    }
+
+    /// Triangles a level drawing `keep` writes.
+    fn tris(&self, b: &Built, keep: &[Keep]) -> usize {
+        (0..b.parts.len())
+            .map(|p| match keep[p] {
+                Keep::Drop => 0,
+                Keep::Card => self.card[p].as_ref().map_or(0, |c| c.count),
+                Keep::Whole => part_tris(&b.parts[p]) - self.hid[p].iter().flatten().filter(|(_, c)| Faces::covered(c, keep)).count(),
+            })
+            .sum()
+    }
+
+    /// Covered triangles a level drawing `keep` leaves out.
+    fn left_out(&self, keep: &[Keep]) -> usize {
+        (0..keep.len()).filter(|&p| keep[p] == Keep::Whole).map(|p| self.hid[p].iter().flatten().filter(|(_, c)| Faces::covered(c, keep)).count()).sum()
+    }
+
+    /// Sub `si` of part `p` as a level drawing `keep` shows it (`m`: that sub, in any space).
+    fn cut(&self, p: usize, si: usize, keep: &[Keep], m: Mesh) -> Mesh {
+        let mut show = vec![true; m.tri_count()];
+        match keep[p] {
+            Keep::Drop => show.fill(false),
+            Keep::Card => {
+                show.fill(false);
+                if let Some(c) = &self.card[p] {
+                    for &t in &c.tris[si] {
+                        show[t as usize] = true;
+                    }
+                }
+            }
+            Keep::Whole => {
+                for (t, cov) in &self.hid[p][si] {
+                    if Faces::covered(cov, keep) {
+                        show[*t as usize] = false;
+                    }
+                }
+            }
+        }
+        if show.iter().all(|s| *s) { m } else { only(&m, &show) }
+    }
+}
+
+/// The triangles of `m` marked in `show`, with only the vertices they use.
+fn only(m: &Mesh, show: &[bool]) -> Mesh {
+    let mut out = Mesh::default();
+    let mut map = vec![u32::MAX; m.pos.len()];
+    for (t, tri) in m.idx.chunks_exact(3).enumerate() {
+        if !show[t] {
+            continue;
+        }
+        for &i in tri {
+            let i = i as usize;
+            if map[i] == u32::MAX {
+                map[i] = out.pos.len() as u32;
+                out.pos.push(m.pos[i]);
+                if i < m.nrm.len() {
+                    out.nrm.push(m.nrm[i]);
+                }
+                if m.has_uv() {
+                    out.uv.push(m.uv[i]);
+                }
+                if m.has_col() {
+                    out.col.push(m.col[i]);
+                }
+            }
+            out.idx.push(map[i]);
+        }
+    }
+    out
+}
+
+/// Closed and consistently wound: every edge used once in each direction (vertices welded at 0.1 mm).
+fn closed(ms: &[&Mesh]) -> bool {
+    use std::collections::HashMap;
+    let key = |p: Vec3| ((p.x * 1e4).round() as i64, (p.y * 1e4).round() as i64, (p.z * 1e4).round() as i64);
+    let mut edges: HashMap<((i64, i64, i64), (i64, i64, i64)), u32> = HashMap::new();
+    for m in ms {
+        for t in m.idx.chunks_exact(3) {
+            let k = [key(m.pos[t[0] as usize]), key(m.pos[t[1] as usize]), key(m.pos[t[2] as usize])];
+            for (x, y) in [(k[0], k[1]), (k[1], k[2]), (k[2], k[0])] {
+                if x != y {
+                    *edges.entry((x, y)).or_insert(0) += 1;
+                }
+            }
+        }
+    }
+    !edges.is_empty() && edges.iter().all(|(&(x, y), &n)| n == 1 && edges.get(&(y, x)) == Some(&1))
+}
+
+/// Points spread over a triangle (pulled 2 % towards its middle, so its edges do not decide) moved by `push`.
+fn samples(a: Vec3, b: Vec3, c: Vec3, push: Vec3) -> Vec<Vec3> {
+    let long = (b - a).length().max((c - b).length()).max((a - c).length());
+    let k = ((long / FLUSH_STEP).ceil() as usize).clamp(1, 6);
+    let g = (a + b + c) / 3.0;
+    let mut out = vec![g + push];
+    for i in 0..=k {
+        for j in 0..=k - i {
+            let (u, v) = (i as f32 / k as f32, j as f32 / k as f32);
+            let p = a + (b - a) * u + (c - a) * v;
+            out.push(g + (p - g) * 0.98 + push);
+        }
+    }
+    out
+}
+
+fn faces(b: &Built) -> Faces {
+    let n = b.parts.len();
+    let worlds = b.rest();
+    let anchors = part_anchors(b);
+    let world: Vec<Vec<Mesh>> = b.parts.iter().enumerate().map(|(pi, p)| p.subs.iter().map(|s| b.sub_world(pi, s, &worlds)).collect()).collect();
+    let rigid = |p: usize| b.parts[p].skin.is_none();
+    let solid: Vec<Option<Solid>> = (0..n)
+        .map(|p| {
+            let ms: Vec<&Mesh> = b.parts[p].subs.iter().zip(&world[p]).filter(|(s, m)| !s.card && !m.idx.is_empty()).map(|(_, m)| m).collect();
+            (rigid(p) && !ms.is_empty() && closed(&ms)).then(|| Solid::new(ms.iter().map(|m| (&m.pos[..], &m.idx[..]))))
+        })
+        .collect();
+    let tri = |m: &Mesh, t: usize| (m.pos[m.idx[3 * t] as usize], m.pos[m.idx[3 * t + 1] as usize], m.pos[m.idx[3 * t + 2] as usize]);
+    let mut hid: Vec<Vec<Vec<(u32, Vec<usize>)>>> = b.parts.iter().map(|p| vec![Vec::new(); p.subs.len()]).collect();
+    // faces resting on parts without being covered by them
+    let mut rest: Vec<Vec<Vec<(u32, Vec<usize>)>>> = hid.clone();
+    for a in (0..n).filter(|&a| rigid(a)) {
+        for (si, _) in b.parts[a].subs.iter().enumerate().filter(|(_, s)| !s.card) {
+            let m = &world[a][si];
+            for t in 0..m.tri_count() {
+                let (p0, p1, p2) = tri(m, t);
+                let nn = (p1 - p0).cross(p2 - p0);
+                if nn.length_squared() < 1e-12 {
+                    continue;
+                }
+                let pts = samples(p0, p1, p2, nn.normalize() * FLUSH);
+                let (lo, hi) = pts.iter().fold((Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)), |(l, h), p| (l.min(*p), h.max(*p)));
+                let (mut cov, mut on) = (Vec::new(), Vec::new());
+                // the most points that may lie outside a part this face rests on
+                let spare = ((1.0 - REST) * pts.len() as f32).floor() as usize;
+                for c in (0..n).filter(|&c| c != a && anchors[c] == anchors[a]) {
+                    let Some(sd) = &solid[c] else { continue };
+                    if lo.cmpgt(sd.hi).any() || hi.cmplt(sd.lo).any() {
+                        continue;
+                    }
+                    let mut out = 0;
+                    for q in &pts {
+                        if !sd.contains(*q) {
+                            out += 1;
+                            if out > spare {
+                                break;
+                            }
+                        }
+                    }
+                    if out == 0 {
+                        cov.push(c);
+                    } else if out <= spare {
+                        on.push(c);
+                    }
+                }
+                if !cov.is_empty() {
+                    hid[a][si].push((t as u32, cov));
+                } else if !on.is_empty() {
+                    rest[a][si].push((t as u32, on));
+                }
+            }
+        }
+    }
+    // cards: a part whose largest covered side lies on thick parts (walls, roofs, decks: not other details),
+    // standing at most CARD_DEPTH out of them
+    let thick: Vec<bool> = b.parts.iter().map(|p| thickness(p) >= COLLIDE_MIN).collect();
+    let mut card: Vec<Option<Card>> = (0..n).map(|_| None).collect();
+    for a in (0..n).filter(|&a| solid[a].is_some()) {
+        // covered faces grouped by the way they face: (normal, area, the parts covering them)
+        let mut sides: Vec<(Vec3, f32, Vec<usize>)> = Vec::new();
+        for (si, h) in hid[a].iter().zip(&rest[a]).map(|(x, y)| x.iter().chain(y)).enumerate() {
+            for (t, cov) in h {
+                let cov: Vec<usize> = cov.iter().copied().filter(|&c| thick[c]).collect();
+                if cov.is_empty() {
+                    continue;
+                }
+                let (p0, p1, p2) = tri(&world[a][si], *t as usize);
+                let nn = (p1 - p0).cross(p2 - p0);
+                let (dir, area) = (nn.normalize(), nn.length() * 0.5);
+                let i = match sides.iter().position(|s| s.0.dot(dir) >= 0.95) {
+                    Some(i) => i,
+                    None => {
+                        sides.push((dir, 0.0, Vec::new()));
+                        sides.len() - 1
+                    }
+                };
+                sides[i].1 += area;
+                for c in cov {
+                    if !sides[i].2.contains(&c) {
+                        sides[i].2.push(c);
+                    }
+                }
+            }
+        }
+        let Some((back, area, on)) = sides.into_iter().max_by(|x, y| x.1.total_cmp(&y.1)) else { continue };
+        let out = -back;
+        let (mut lo, mut hi) = (f32::MAX, f32::MIN);
+        for m in b.parts[a].subs.iter().zip(&world[a]).filter(|(s, _)| !s.card).map(|(_, m)| m) {
+            for &i in &m.idx {
+                let d = m.pos[i as usize].dot(out);
+                lo = lo.min(d);
+                hi = hi.max(d);
+            }
+        }
+        if hi - lo > CARD_DEPTH {
+            continue;
+        }
+        let mut tris = vec![Vec::new(); b.parts[a].subs.len()];
+        let (mut count, mut front, mut buried) = (0, 0.0, false);
+        for (si, (s, m)) in b.parts[a].subs.iter().zip(&world[a]).enumerate() {
+            if s.card {
+                continue;
+            }
+            // faces lying in what the part rests on
+            let inside: std::collections::HashSet<u32> =
+                hid[a][si].iter().chain(&rest[a][si]).filter(|(_, c)| c.iter().any(|x| on.contains(x))).map(|(t, _)| *t).collect();
+            for t in 0..m.tri_count() {
+                let (p0, p1, p2) = tri(m, t);
+                let nn = (p1 - p0).cross(p2 - p0);
+                let l = nn.length();
+                if l > 1e-12 && nn.dot(out) >= 0.95 * l && p0.dot(out).min(p1.dot(out)).min(p2.dot(out)) >= hi - 0.003 {
+                    // a front lying in what the part rests on (a band sunk into a chest on both sides) is no card
+                    buried |= inside.contains(&(t as u32));
+                    tris[si].push(t as u32);
+                    count += 1;
+                    front += l * 0.5;
+                }
+            }
+        }
+        if !buried && front >= 0.5 * area && count < part_tris(&b.parts[a]) {
+            card[a] = Some(Card { tris, count, on });
+        }
+    }
+    Faces { hid, card }
+}
+
 struct Piece {
     mesh: Mesh,
     /// the parts it stands for
@@ -962,6 +1314,15 @@ fn collision(b: &Built, name: &str) -> (Built, Vec<Value>, Value) {
         double: false,
     });
     let cm = mats.len() - 1;
+    // a piece of a moving part names the node that carries it in the clips (the same name in every level)
+    fn name_all(n: &ExNode, out: &mut [String]) {
+        out[n.id] = n.name.clone();
+        for c in &n.children {
+            name_all(c, out);
+        }
+    }
+    let mut node_names = vec![String::new(); b.node_rest.len()];
+    name_all(&b.root, &mut node_names);
     let mut parts = Vec::new();
     let mut info = Vec::new();
     for (k, pc) in found.into_iter().enumerate() {
@@ -972,6 +1333,9 @@ fn collision(b: &Built, name: &str) -> (Built, Vec<Value>, Value) {
         let mut e = json!({ "node": node, "from": b.parts[pc.from[0]].path, "shape": pc.how, "tris": tris });
         if pc.from.len() > 1 {
             e["parts"] = json!(pc.from.len());
+        }
+        if pc.anchor != b.root.id {
+            e["moves_with"] = json!(node_names[pc.anchor]);
         }
         info.push(e);
         parts.push(Part { name: node.clone(), path: node, kind: "collision", world: Mat4::IDENTITY, subs: vec![Sub::new(m, cm)], skin: None, collide: true });
@@ -988,7 +1352,7 @@ fn collision(b: &Built, name: &str) -> (Built, Vec<Value>, Value) {
 
 /// The scene's collision and LOD requirements, judged on what this pack made (`check` alone can only say
 /// that a plain export lacks them).
-fn settle(report: &mut crate::check::Report, b: &Built, lods: &[Value], pieces: Option<usize>) {
+fn settle(report: &mut crate::check::Report, b: &Built, lods: &[Value], pieces: Option<usize>, stopped: Option<&str>) {
     let Some(c) = &b.constraints else { return };
     let made = lods.len();
     let tris: Vec<String> = lods.iter().map(|l| l["tris"].to_string()).collect();
@@ -1007,6 +1371,8 @@ fn settle(report: &mut crate::check::Report, b: &Built, lods: &[Value], pieces: 
                 r.detail = format!("{} levels asked, {made} made ({} triangles)", c.lod_levels, tris.join(" / "));
                 if made == 1 && c.lod_levels > 1 && b.parts.iter().any(|p| p.skin.is_some()) {
                     r.detail.push_str(": a skinned asset keeps its hierarchy at LOD0 only");
+                } else if let Some(why) = stopped.filter(|_| made < c.lod_levels as usize) {
+                    r.detail.push_str(&format!(": {why}"));
                 }
             }
             _ => {}
@@ -1034,11 +1400,11 @@ fn glb_tris(b: &Built) -> usize {
 /// The asset made again with its tessellation scaled so that it lands near `target` triangles: first at
 /// `ratio`, then up to three corrections that model the triangles as a fixed part plus a part that scales
 /// (aiming 2 % under the target: segment counts are whole numbers).
-fn rebuild_to(rebuild: &dyn Fn(f32) -> Result<Built>, full: usize, ratio: f32, target: usize) -> Result<Built> {
+fn rebuild_to(rebuild: &dyn Fn(f32) -> Result<Built>, count: &dyn Fn(&Built) -> usize, full: usize, ratio: f32, target: usize) -> Result<Built> {
     let mut r = ratio;
     let mut best = rebuild(r)?;
     for _ in 0..3 {
-        let t = glb_tris(&best);
+        let t = count(&best);
         if t <= target || t >= full {
             break;
         }
@@ -1054,7 +1420,7 @@ fn rebuild_to(rebuild: &dyn Fn(f32) -> Result<Built>, full: usize, ratio: f32, t
             break;
         }
         let next = rebuild(r2)?;
-        if glb_tris(&next) >= t {
+        if count(&next) >= t {
             break;
         }
         r = r2;
@@ -1095,7 +1461,8 @@ pub fn pack(
         notes.push("skinned: LOD0 keeps the built hierarchy (bones, skin weights); no merge, no lower levels".to_string());
         None
     } else {
-        Some(level(b, &vec![true; b.parts.len()], &format!("{name}_LOD0")))
+        let whole = vec![Keep::Whole; b.parts.len()];
+        Some(level(b, &faces(b), &whole, &format!("{name}_LOD0")))
     };
     let first = lod0.as_ref().unwrap_or(b);
     crate::gltf::write_glb(first, &dir.join(format!("{name}_LOD0.glb")))?;
@@ -1105,54 +1472,83 @@ pub fn pack(
         (s.bmin, s.bmax)
     };
     tiles.push((tile(&rd, first, frame, 0)?, format!("LOD0 {tris0} tris {} draws", draw_calls(first))));
-    lods.push(json!({ "file": format!("{name}_LOD0.glb"), "tris": tris0, "draw_calls": draw_calls(first) }));
+    let mut l0 = json!({ "file": format!("{name}_LOD0.glb"), "tris": tris0, "draw_calls": draw_calls(first) });
+    if lod0.is_some() {
+        l0["covered_faces_left_out"] = json!(glb_tris(b) - tris0);
+    }
+    lods.push(l0);
+    // why fewer levels were made than asked
+    let mut stopped: Option<String> = None;
     if let Some(l0) = &lod0 {
         let v0 = views(&rd, l0, frame)?;
         let size = frame.1 - frame.0;
         let max_drop = DROP_MAX.min(0.06 * size.max_element());
         // until a rebuild shows that nothing in this asset is tessellated finer at full detail
         let mut scalable = true;
+        let mut above = tris0;
+        // the level above's choice per part, with the parts' paths (a rebuild keeps them in order)
+        let mut was: Option<(Vec<String>, Vec<Keep>)> = None;
         for k in 1..o.lods {
             let ratio = o.ratios.get(k - 1).copied().unwrap_or_else(|| 0.5f32.powi(k as i32));
             let target = ((tris0 as f32) * ratio).round() as usize;
             // sculpts, fur and round primitives are made again with fewer triangles; then thin details go
             let mut owned = None;
             if scalable {
-                let r = rebuild_to(rebuild, tris0, ratio, target)?;
-                if glb_tris(&r) < tris0 {
+                // counted as a level writes them: covered faces left out
+                let shown = |x: &Built| faces(x).tris(x, &vec![Keep::Whole; x.parts.len()]);
+                let r = rebuild_to(rebuild, &shown, tris0, ratio, target)?;
+                if shown(&r) < tris0 {
                     owned = Some(r);
                 } else {
                     scalable = false;
                 }
             }
             let bk: &Built = owned.as_ref().unwrap_or(b);
-            let (mut keep, mut classes) = drop_plan(bk, target, max_drop);
+            let fk = faces(bk);
+            let same = |(paths, ks): &(Vec<String>, Vec<Keep>)| ks.len() == bk.parts.len() && paths.iter().zip(&bk.parts).all(|(x, p)| *x == p.path);
+            let w = was.as_ref().filter(|x| same(x)).map(|(_, ks)| ks.as_slice());
+            let (mut keep, mut classes) = plan(bk, &fk, target, max_drop, w);
             let lname = format!("{name}_LOD{k}");
-            let mut lb = level(bk, &keep, &lname);
+            let mut lb = level(bk, &fk, &keep, &lname);
             let mut lv = views(&rd, &lb, frame)?;
             let mut sil = iou(&v0, &lv);
             // give details back while the silhouette suffers
             while sil < MIN_IOU {
                 let Some(c) = classes.pop() else { break };
-                for p in c {
-                    keep[p] = true;
+                for (p, k) in c {
+                    keep[p] = k;
                 }
-                lb = level(bk, &keep, &lname);
+                lb = level(bk, &fk, &keep, &lname);
                 lv = views(&rd, &lb, frame)?;
                 sil = iou(&v0, &lv);
             }
             let tris = glb_tris(&lb);
+            // a near copy of the level above costs memory and gains nothing on screen
+            if tris as f32 > LOD_STEP * above as f32 {
+                let why = format!(
+                    "LOD{k} not made: it would keep {tris} of LOD{}'s {above} triangles ({:.0} %; a level keeps at most {:.0} % of the one above)",
+                    k - 1,
+                    100.0 * tris as f32 / above as f32,
+                    100.0 * LOD_STEP
+                );
+                notes.push(why.clone());
+                stopped = Some(why);
+                break;
+            }
             let file = format!("{lname}.glb");
             crate::gltf::write_glb(&lb, &dir.join(&file))?;
-            let dropped = keep.iter().filter(|k| !**k).count();
+            let dropped = keep.iter().filter(|k| **k == Keep::Drop).count();
             let mut l = json!({
                 "file": file, "tris": tris, "target": target, "met": tris <= target, "draw_calls": draw_calls(&lb),
                 "silhouette": num(sil, 3), "picture_diff": num(look_diff(&v0, &lv), 3), "parts_dropped": dropped,
+                "parts_as_cards": keep.iter().filter(|k| **k == Keep::Card).count(), "covered_faces_left_out": fk.left_out(&keep),
             });
             if dropped > 0 {
-                let thinnest_kept = bk.parts.iter().zip(&keep).filter(|(p, k)| **k && part_tris(p) > 0).map(|(p, _)| thickness(p)).fold(f32::MAX, f32::min);
+                let thinnest_kept = bk.parts.iter().zip(&keep).filter(|(p, k)| **k != Keep::Drop && part_tris(p) > 0).map(|(p, _)| thickness(p)).fold(f32::MAX, f32::min);
                 l["details_dropped_below_m"] = num(thinnest_kept, 3);
             }
+            above = tris;
+            was = Some((bk.parts.iter().map(|p| p.path.clone()).collect(), keep.clone()));
             if tris > target {
                 let made_again = if owned.is_some() { "made again at the least detail it allows (round parts keep 6 sides or more) and " } else { "" };
                 notes.push(format!(
@@ -1198,7 +1594,7 @@ pub fn pack(
     // every level and the collision proxy side by side, for a person to look at
     let footer = vec![format!("{name}: {} level{} of detail{}", lods.len(), if lods.len() == 1 { "" } else { "s" }, if o.collision { " + collision proxy" } else { "" })];
     crate::sheet::compose(&tiles, tiles.len() as u32, &footer).save(dir.join("preview.png"))?;
-    settle(report, b, &lods, col.as_ref().map(|c| c["pieces"].as_u64().unwrap_or(0) as usize));
+    settle(report, b, &lods, col.as_ref().map(|c| c["pieces"].as_u64().unwrap_or(0) as usize), stopped.as_deref());
     // the source, the quality report, the license
     let (src_file, src_kind) = match src.ir {
         Some(ir) => {
@@ -1235,6 +1631,8 @@ pub fn pack(
         "materials": report.materials,
         "textures_embedded": b.textures.len(),
         "lods": lods,
+        "levels_asked": o.lods,
+        "clips": b.clips.iter().map(|c| json!({ "name": c.name, "seconds": c.length, "loop": c.looping })).collect::<Vec<_>>(),
         "thumbnail": "thumbnail.png",
         "preview": "preview.png",
         "quality": {

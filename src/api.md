@@ -261,12 +261,21 @@ like `build`), into `<out>/<name>/`:
 - `<name>_LOD0.glb`: the parts merged by material, one node with one primitive per material, so draw calls =
   materials (the guide's house: 127 parts, 6 draw calls). An animated asset keeps one node per moving part, each
   merged by material with what moves with it; its clips stay. A skinned asset is written as built, LOD0 only.
+  Faces that a closed part of the same node covers are left out (a post's back against a wall, the faces where
+  two stacked crates meet): nothing a camera can see changes, and `covered_faces_left_out`
+  counts them (the guide's house: 550 of 1520 triangles). Parts that move apart in a clip never cover each other.
 - `<name>_LOD1.glb`, `_LOD2`, ...: each aims at `--ratios` of LOD0's triangles. The asset is made again with
-  sculpts, fur and round primitives at that share of their detail (so UVs stay exact), then the thinnest
-  details are dropped, a whole thickness class at a time (facades stay symmetric). A level that would lose
-  silhouette (under 0.9 overlap with LOD0 in front, side and 3/4 masks) gets details back. `asset.json` says per
-  level: `tris`, `target`, `met`, `draw_calls`, `silhouette`, `picture_diff` (mean colour change, 0..1) and what
-  was dropped; a level that cannot reach its target says why in `notes`.
+  sculpts, fur and round primitives at that share of their detail (so UVs stay exact). While a level is still
+  over its target, thin parts lying on a thick one (timber on a wall, bands on a chest; at most 0.1 m proud of
+  it) become cards, their outer faces only, thinnest first; then the thinnest details are dropped, a whole
+  thickness class at a time (facades stay symmetric), and a card goes with the part it lies on. What one level
+  drew as a card or dropped stays so in every level below. A level that would lose silhouette (under 0.9 overlap
+  with LOD0 in front, side and 3/4 masks) gets details back. A level that would keep more than 75 % of the
+  triangles of the level above is not made, and neither is any after it: `notes` says so, and when the scene's
+  `lod_levels` asked for more, the check report says how many were made and why (a soft warning). `asset.json`
+  says `levels_asked` and per level: `tris`, `target`, `met`, `draw_calls`, `silhouette`, `picture_diff` (mean
+  colour change, 0..1), `parts_as_cards`, `covered_faces_left_out` and what was dropped; a level that cannot
+  reach its target says why in `notes`.
 - `<name>_collision.glb`: convex pieces, one node each named `<name>_col_NN-convcolonly` (Godot imports each as a
   static convex shape; in Unity give each a convex MeshCollider: every piece has at most 250 triangles). A part
   0.25 m thick or more gets its own pieces: a convex part is its own piece, any other the hull of its extreme
@@ -276,14 +285,23 @@ like `build`), into `<out>/<name>/`:
   two holds both (to 5 cm) and only fills gaps shallower than 0.15 m (the stones of a wall become a block; the
   space under a balcony stays open); pieces that move differently never merge, and a piece inside another is left
   out. Parts under
-  `collide = false` get none. Rest pose only; `asset.json` lists each piece and counts what happened.
+  `collide = false` get none. Rest pose; a piece of a moving part says `moves_with` (the node that carries it in
+  the clips, same name in every level): `tools/unity/ForgePack.cs` hangs it there. `asset.json` lists each piece
+  and counts what happened.
 - `thumbnail.png` (512, 3/4 view, transparent), `preview.png` (every level and the collision side by side),
   the source (`<name>.ir.json` normalized, or the `.luau`), `asset.json` (units, axes, size, materials, levels,
-  collision, check summary, source hash, license; textures are embedded in the .glb files), `quality.json` (the
+  clips, collision, check summary, source hash, license; textures are embedded in the .glb files), `quality.json` (the
   full check report) and `LICENSE.txt` (`--license`, else all rights reserved by the asset's owner).
 Defaults come from the scene's `constraints{}` (`lod_levels`, `generate_collision`), else 3 levels and collision on.
-Not with `--draft`. Engine check: `tools/godot_check.sh out/<name>` imports the pack into a throwaway Godot 4
-project and compares triangles, surfaces, collision shapes and animation tracks with `asset.json`.
+Not with `--draft`. Engine checks: `tools/godot_check.sh out/<name>` imports the pack into a throwaway Godot 4
+project and compares triangles, surfaces, collision shapes and animation tracks with `asset.json`;
+`tools/unity_check.sh out/<name> ...` does the same in a throwaway Unity 6 project with glTFast (levels,
+materials, UVs, colliders that cook and are hit by a ray, clips with their loop flags, levels that follow the
+clips). In a Unity project with glTFast, copy `tools/unity/ForgePack.cs` into `Assets/Editor/`, the pack folder
+under `Assets/`, select it and pick Assets > Forge > Make Prefab From Pack: a prefab with a LODGroup, convex
+MeshColliders (a moving piece
+under the node that carries it) and, for an animated asset, an Animator controller whose start state `rest`
+holds still (`animator.Play("open")` opens a chest once).
 
 `forge sprites` writes a 2D sprite sheet: transparent frames, one row per facing (S = towards the viewer, E = screen
 right; 2 dirs = E, W), one column per clip frame, an orthographic camera at `--pitch` (0 side view, 30 isometric, 90
@@ -362,7 +380,8 @@ more windows than free bays; a timber frame needs a plaster floor; a door and ba
 
 `constraints` (also `constraints{}` in a scene): `max_triangles` (hard: `build` refuses over it), `generate_uv`
 (true; hard: every part needs texture coordinates), `generate_collision` (false), `lod_levels` 1..4 (1). The last
-two are met by `forge pack` (it makes the levels and the collision proxy and says so in its report); `build` and
+two are met by `forge pack` (it makes the levels and the collision proxy and says so in its report; a level that
+would be a near copy of the one above is not made, which its report counts as a soft warning); `build` and
 `check` only warn (soft) that a plain export lacks them. `check` lists every constraint with its result under
 `"constraints"`.
 

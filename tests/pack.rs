@@ -1,10 +1,12 @@
 //! The game-ready pack (`forge pack`, src/pack.rs) end to end through the forge binary: the guide's house
-//! packs into LOD0 with one draw call per material, lower levels that meet their triangle targets without
-//! losing the silhouette, convex collision pieces Godot turns into static shapes, a thumbnail, a preview, the
-//! normalized IR, metadata, the quality report and a license; the same source gives the same files; an
-//! animated asset keeps its clip on a merged moving node; sculpts and round primitives are made again
-//! coarser for the lower levels; collision follows what a player meets (thin parts that touch share a hull,
-//! courses of a wall merge, an L keeps its corner, `collide = false` gets nothing); and the options are checked.
+//! packs into LOD0 with one draw call per material and no covered faces, a far level that meets its triangle
+//! target without losing the silhouette and keeps the timber frame as cards, convex collision pieces Godot turns
+//! into static shapes, a thumbnail, a preview, the normalized IR, metadata, the quality report and a license;
+//! the same source gives the same files; an animated asset keeps its clip on a merged moving node and the faces
+//! between parts that move apart; a level that would be a near copy of the one above is not made; covered faces
+//! go and timber on a wall becomes cards; sculpts and round primitives are made again coarser for the lower
+//! levels; collision follows what a player meets (thin parts that touch share a hull, courses of a wall merge, an
+//! L keeps its corner, `collide = false` gets nothing); and the options are checked.
 
 mod common;
 use common::{fails_with, forge_args, scene_file, Run};
@@ -60,7 +62,6 @@ fn the_guide_house_packs_into_a_game_ready_folder() {
     for f in [
         "house_LOD0.glb",
         "house_LOD1.glb",
-        "house_LOD2.glb",
         "house_collision.glb",
         "thumbnail.png",
         "preview.png",
@@ -71,24 +72,29 @@ fn the_guide_house_packs_into_a_game_ready_folder() {
     ] {
         assert!(p.join(f).is_file(), "{f} missing");
     }
-    // LOD0: one node, one mesh, a primitive per material
+    // LOD0: one node, one mesh, a primitive per material; the faces nobody sees left out (the backs of the timber
+    // sunk into the walls, the faces where parts meet): over a third of the 1520 built triangles
     let mats = a["materials"].as_array().unwrap().len();
     let ls = lods(&a);
-    assert_eq!(ls.len(), 3);
     assert_eq!(ls[0]["draw_calls"].as_u64().unwrap() as usize, mats);
+    assert!(ls[0]["covered_faces_left_out"].as_u64().unwrap() >= 500, "{}", ls[0]);
+    assert_eq!(ls[0]["tris"].as_u64().unwrap() + ls[0]["covered_faces_left_out"].as_u64().unwrap(), 1520);
     let g = glb_json(&p.join("house_LOD0.glb"));
     assert_eq!(g["nodes"].as_array().unwrap().len(), 1);
     assert_eq!(g["meshes"].as_array().unwrap().len(), 1);
     assert_eq!(g["meshes"][0]["primitives"].as_array().unwrap().len(), mats);
     assert!(g["meshes"][0]["primitives"].as_array().unwrap().iter().all(|pr| pr["attributes"]["TEXCOORD_0"].is_number()));
-    // lower levels: under their targets, fewer triangles each, the silhouette kept
-    let tris: Vec<u64> = ls.iter().map(|l| l["tris"].as_u64().unwrap()).collect();
-    assert!(tris[0] > tris[1] && tris[1] > tris[2], "{tris:?}");
-    for l in &ls[1..] {
-        assert_eq!(l["met"], true, "{l}");
-        assert!(l["silhouette"].as_f64().unwrap() >= 0.9, "{l}");
-        assert!(l["tris"].as_u64() <= l["target"].as_u64(), "{l}");
-    }
+    // the far level: under its target with the silhouette kept, the timber frame still on the walls as cards;
+    // a third level would keep over 75 % of it, so it is not made, and the notes say so
+    assert_eq!(ls.len(), 2, "{ls:?}");
+    assert!(!p.join("house_LOD2.glb").exists());
+    let l1 = &ls[1];
+    assert!(l1["tris"].as_u64().unwrap() * 2 < ls[0]["tris"].as_u64().unwrap(), "{l1}");
+    assert_eq!(l1["met"], true, "{l1}");
+    assert!(l1["silhouette"].as_f64().unwrap() >= 0.9, "{l1}");
+    assert!(l1["tris"].as_u64() <= l1["target"].as_u64(), "{l1}");
+    assert!(l1["parts_as_cards"].as_u64().unwrap() >= 40, "{l1}");
+    assert!(a["notes"].as_array().unwrap().iter().any(|n| n.as_str().unwrap().starts_with("LOD2 not made: it would keep")), "{}", a["notes"]);
     // collision: a few convex pieces, each a node Godot makes a static shape of
     let col = &a["collision"];
     let g = glb_json(&p.join("house_collision.glb"));
@@ -113,13 +119,19 @@ fn the_guide_house_packs_into_a_game_ready_folder() {
     let solid = |p: [f64; 3]| boxes.iter().any(|(lo, hi)| (0..3).all(|k| lo[k] <= p[k] && p[k] <= hi[k]));
     assert!(solid([0.0, 3.6, 4.8]), "balcony railing: {boxes:?}");
     assert!(!solid([0.0, 1.2, 4.6]), "in front of the door: {boxes:?}");
-    // the requirements the IR states are met by the pack, so nothing is left to warn about
+    // the requirements the IR states are met by the pack but its 3 levels: two are made, and the one warning says why
     let q = &a["quality"];
-    assert!(q["constraints"].as_array().unwrap().iter().all(|c| c["ok"] == true), "{q}");
-    assert_eq!(q["warnings"], 0);
+    let cs = q["constraints"].as_array().unwrap();
+    assert!(cs.iter().all(|c| c["ok"] == true || c["name"] == "lod_levels"), "{q}");
+    let lod = cs.iter().find(|c| c["name"] == "lod_levels").unwrap();
+    assert_eq!(lod["ok"], false);
+    let why = lod["detail"].as_str().unwrap();
+    assert!(why.starts_with("3 levels asked, 2 made") && why.contains("LOD2 not made"), "{why}");
+    assert_eq!(q["warnings"], 1);
     assert_eq!(q["relations"], "23/23 hold");
     let quality: Value = serde_json::from_str(&std::fs::read_to_string(p.join("quality.json")).unwrap()).unwrap();
-    assert!(quality["warnings"].as_array().unwrap().is_empty(), "{}", quality["warnings"]);
+    let warned = quality["warnings"].as_array().unwrap();
+    assert!(warned.len() == 1 && warned[0].as_str().unwrap().starts_with("constraint lod_levels (soft)"), "{warned:?}");
     // metadata a game needs, numbers in their short form
     assert_eq!(a["units"], "meters");
     assert_eq!(a["up"], "+Y");
@@ -144,7 +156,7 @@ fn the_same_source_gives_the_same_pack() {
         asset(&pack(&src, &dir.join("out"), &[]));
         files.push(dir.join("out/house"));
     }
-    for f in ["house_LOD0.glb", "house_LOD1.glb", "house_LOD2.glb", "house_collision.glb", "house.ir.json", "asset.json", "quality.json", "LICENSE.txt"] {
+    for f in ["house_LOD0.glb", "house_LOD1.glb", "house_collision.glb", "house.ir.json", "asset.json", "quality.json", "LICENSE.txt"] {
         assert!(std::fs::read(files[0].join(f)).unwrap() == std::fs::read(files[1].join(f)).unwrap(), "{f} differs");
     }
 }
@@ -172,6 +184,8 @@ fn an_animated_asset_keeps_its_clip_on_a_merged_moving_node() {
     let a = asset(&pack(&scene_file("crate", CRATE), &dir, &["--lods", "1"]));
     // the root holds what stays still, the lid what moves with it: two materials each
     assert_eq!(lods(&a)[0]["draw_calls"], 4);
+    // the lid lies on the body, but it opens: the faces where they meet stay
+    assert_eq!(lods(&a)[0]["covered_faces_left_out"], 0);
     let g = glb_json(&dir.join("crate/crate_LOD0.glb"));
     let nodes = g["nodes"].as_array().unwrap();
     assert_eq!(nodes.len(), 2, "{nodes:?}");
@@ -187,14 +201,56 @@ fn an_animated_asset_keeps_its_clip_on_a_merged_moving_node() {
 }
 
 #[test]
-fn a_level_says_when_it_cannot_reach_its_target() {
-    // boxes only, nothing thin enough to drop: LOD1 stays as it is and says so
+fn a_level_that_would_be_a_near_copy_is_not_made() {
+    // boxes only, nothing thin enough to drop or card: LOD1 would be LOD0 again, so it is not made, and says why
     let dir = tmp("pack_boxes");
     let a = asset(&pack(&scene_file("crate2", CRATE), &dir, &["--lods", "2"]));
-    let l1 = &lods(&a)[1];
+    assert_eq!(lods(&a).len(), 1);
+    assert_eq!(a["levels_asked"], 2);
+    assert!(!dir.join("crate/crate_LOD1.glb").exists());
+    assert!(
+        a["notes"].as_array().unwrap().iter().any(|n| n.as_str().unwrap().starts_with("LOD1 not made: it would keep 60 of LOD0's 60 triangles")),
+        "{}",
+        a["notes"]
+    );
+}
+
+const PLANKS: &str = r##"
+local wood = mat{ name = "wood", color = "#8a5a32" }
+local plaster = mat{ name = "plaster", color = "#e8dcc0" }
+return group{ name = "planks",
+	box{ name = "wall", size = { 4, 2.5, 0.3 }, at = { 0, 1.25, 0 }, mat = plaster },
+	group{ name = "timber", mat = wood,
+		box{ name = "post_1", size = { 0.18, 2.0, 0.08 }, at = { -1.5, 1.25, 0.18 } },
+		box{ name = "post_2", size = { 0.18, 2.0, 0.08 }, at = { -0.5, 1.25, 0.18 } },
+		box{ name = "post_3", size = { 0.18, 2.0, 0.08 }, at = { 0.5, 1.25, 0.18 } },
+		box{ name = "post_4", size = { 0.18, 2.0, 0.08 }, at = { 1.5, 1.25, 0.18 } },
+	},
+	box{ name = "crate_low", size = { 0.6, 0.6, 0.6 }, at = { 3, 0.3, 0 }, mat = wood },
+	box{ name = "crate_high", size = { 0.6, 0.6, 0.6 }, at = { 3, 0.9, 0 }, mat = wood },
+}
+"##;
+
+#[test]
+fn covered_faces_go_and_timber_on_a_wall_becomes_cards() {
+    // LOD0 leaves out what nobody can see: the backs of the posts, sunk 1 cm into the wall, and the faces where the
+    // crates meet (4 x 2 + 2 x 2 of the 84 built triangles)
+    let dir = tmp("pack_planks");
+    let a = asset(&pack(&scene_file("planks", PLANKS), &dir, &["--lods", "2", "--ratios", "0.6"]));
+    let ls = lods(&a);
+    assert_eq!(ls[0]["covered_faces_left_out"], 12, "{}", ls[0]);
+    assert_eq!(ls[0]["tris"], 72);
+    // LOD1 aims at 43: each post becomes its front face, two triangles, and nothing is dropped
+    assert_eq!(ls[1]["parts_as_cards"], 4, "{}", ls[1]);
+    assert_eq!(ls[1]["parts_dropped"], 0);
+    assert_eq!(ls[1]["tris"], 40);
+    assert_eq!(ls[1]["met"], true);
+    // at 29 cards are not enough: the posts go, the crates are too thick to, and the level says it is over
+    let b = asset(&pack(&scene_file("planks2", PLANKS), &tmp("pack_planks2"), &["--lods", "2", "--ratios", "0.4"]));
+    let l1 = &lods(&b)[1];
+    assert_eq!(l1["parts_dropped"], 4, "{l1}");
     assert_eq!(l1["met"], false);
-    assert_eq!(l1["tris"], lods(&a)[0]["tris"]);
-    assert!(a["notes"].as_array().unwrap().iter().any(|n| n.as_str().unwrap().starts_with("LOD1: ")), "{}", a["notes"]);
+    assert!(b["notes"].as_array().unwrap().iter().any(|n| n.as_str().unwrap().starts_with("LOD1: 32 triangles, over its target 29")), "{}", b["notes"]);
 }
 
 const ROUND: &str = r##"
@@ -322,5 +378,6 @@ fn pack_options_are_checked() {
     assert!(!tmp("pack_nocol").join("out/house/house_collision.glb").exists());
     let c = a["quality"]["constraints"].as_array().unwrap().iter().find(|c| c["name"] == "generate_collision").unwrap().clone();
     assert_eq!(c["ok"], false);
-    assert_eq!(a["quality"]["warnings"], 1);
+    // that, and the IR's 3 levels (two made)
+    assert_eq!(a["quality"]["warnings"], 2);
 }
