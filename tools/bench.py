@@ -192,7 +192,7 @@ def main():
                 r["id"], mark(r["valid_export"]), mark(r["check_pass"]), r["tris"][0], r["max_triangles"], mark(r["within_budget"]),
                 ", ".join(str(t) for t in r["tris"][1:]) + (" (met)" if r["lods_met"] else " (MISSED)" if r["lods_met"] is False else ""),
                 r["draw_calls"], " x ".join("%g" % v for v in r["size_m"]), mark(r["scale_ok"]),
-                ("%d pieces" % col["pieces"]) if col else "none", r["seconds"], r["peak_mb"]))
+                ("%d piece%s" % (col["pieces"], "" if col["pieces"] == 1 else "s")) if col else "none", r["seconds"], r["peak_mb"]))
         md += ["", "Not measured: " + "; ".join("%s: %s" % kv for kv in report["not_measured"].items()) + ".", ""]
         for r in results:
             for n in r.get("notes", []):
