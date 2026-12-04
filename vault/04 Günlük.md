@@ -357,3 +357,4 @@
   - `blender-work` skill'inin başına "Game assets: the Blender kit" bölümü, global CLAUDE.md'ye bir cümle, forge satırına "FROZEN".
   - Public denetimi: 57 commit; anahtar/şifre/token kalıbı 0; dosyalarda ev yolu ya da başka proje adı yok; lisans yok; yazar e-postası her commit'te sahibin gmail'i → temiz anlık görüntüyle yeni repo önerildi.
 - 2026-12-04 — Repo public yapıldı (sahip onayı: "Aç + MIT lisansı"), LICENSE + Cargo `license = "MIT"` (c00678d). LinkedIn gönderisi taslağı hazır, görseller `~/Desktop/CV/linkedin-media/forge/`.
+- 2026-12-04 — LinkedIn gönderisi yayında (A/B sorusu, ilk yorumda repo + Blender raporu linki).
