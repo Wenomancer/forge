@@ -1,0 +1,519 @@
+{
+ "set": "forge-bench/1",
+ "set_dir": "bench/set-v1",
+ "run": "2026-12-04T11:22",
+ "forge_commit": "ee3d528",
+ "machine": "Darwin arm64",
+ "summary": {
+  "valid_export": "8/8",
+  "check_pass": "8/8",
+  "within_budget": "8/8",
+  "scale_ok": "8/8",
+  "lods_met": "6/8",
+  "levels_made": "16 of 24 asked",
+  "seconds_total": 3.0,
+  "peak_mb_max": 141,
+  "api_cost_usd": 0
+ },
+ "not_measured": {
+  "fix_count": "no AI step yet: the answers were written by hand from the prompts",
+  "visual_consistency": "the owner's eye on the contact sheet",
+  "human_preference": "not run; a blind A/B sheet against the Blender baseline waits for the owner (bench/blender-baseline)",
+  "blender_mcp_baseline": "separate run for chair, barrel and stone wall: bench/blender-baseline (headless bpy, the API the MCP drives)"
+ },
+ "items": [
+  {
+   "id": "medieval_house",
+   "answer": "medieval_house.json",
+   "seed": 42,
+   "max_triangles": 5000,
+   "seconds": 0.27,
+   "peak_mb": 59,
+   "exported": true,
+   "khronos": {
+    "files": 3,
+    "checked": 3,
+    "errors": 0,
+    "warnings": 0
+   },
+   "valid_export": true,
+   "check": {
+    "warnings": 1,
+    "support": "all 127 parts reach the ground",
+    "relations": "23/23 hold",
+    "uv": "all parts",
+    "levels_short": "3 levels asked, 2 made (970 / 304 triangles): LOD2 not made: it would keep 234 of LOD1's 304 triangles (77 %; a level keeps at most 75 % of the one above)"
+   },
+   "check_pass": true,
+   "levels": {
+    "made": 2,
+    "asked": 3
+   },
+   "covered_faces_left_out": [
+    550,
+    64
+   ],
+   "tris": [
+    970,
+    304
+   ],
+   "draw_calls": 6,
+   "within_budget": true,
+   "lods_met": true,
+   "silhouette": [
+    0.992
+   ],
+   "parts_as_cards": [
+    48
+   ],
+   "size_m": [
+    7.257,
+    9.251,
+    9.6
+   ],
+   "scale_ok": true,
+   "collision": {
+    "pieces": 8,
+    "tris": 152
+   },
+   "clips": [],
+   "lod0_sha256": "386cdcf5c9fc85ca",
+   "notes": [
+    "LOD2 not made: it would keep 234 of LOD1's 304 triangles (77 %; a level keeps at most 75 % of the one above)"
+   ],
+   "prompt": "A two-storey medieval house: a stone ground floor, a timber-framed plaster upper floor, a red tiled gable roof, a chimney and a small balcony over the door."
+  },
+  {
+   "id": "chair",
+   "answer": "chair.luau",
+   "seed": 0,
+   "max_triangles": 1000,
+   "seconds": 0.14,
+   "peak_mb": 44,
+   "exported": true,
+   "khronos": {
+    "files": 3,
+    "checked": 3,
+    "errors": 0,
+    "warnings": 0
+   },
+   "valid_export": true,
+   "check": {
+    "warnings": 0,
+    "support": "all 13 parts reach the ground",
+    "relations": "0/0 hold",
+    "uv": "all parts",
+    "levels_short": null
+   },
+   "check_pass": true,
+   "levels": {
+    "made": 2,
+    "asked": 3
+   },
+   "covered_faces_left_out": [
+    72,
+    36
+   ],
+   "tris": [
+    500,
+    120
+   ],
+   "draw_calls": 2,
+   "within_budget": true,
+   "lods_met": true,
+   "silhouette": [
+    0.94
+   ],
+   "parts_as_cards": [
+    0
+   ],
+   "size_m": [
+    0.44,
+    0.95,
+    0.42
+   ],
+   "scale_ok": true,
+   "collision": {
+    "pieces": 1,
+    "tris": 52
+   },
+   "clips": [],
+   "lod0_sha256": "aa2717e1f4ff8baa",
+   "notes": [
+    "LOD2 not made: it would keep 120 of LOD1's 120 triangles (100 %; a level keeps at most 75 % of the one above)"
+   ],
+   "prompt": "A simple wooden tavern chair with four legs, a plank seat and a slatted back."
+  },
+  {
+   "id": "table",
+   "answer": "table.luau",
+   "seed": 0,
+   "max_triangles": 1200,
+   "seconds": 0.14,
+   "peak_mb": 44,
+   "exported": true,
+   "khronos": {
+    "files": 3,
+    "checked": 3,
+    "errors": 0,
+    "warnings": 0
+   },
+   "valid_export": true,
+   "check": {
+    "warnings": 0,
+    "support": "all 15 parts reach the ground",
+    "relations": "0/0 hold",
+    "uv": "all parts",
+    "levels_short": null
+   },
+   "check_pass": true,
+   "levels": {
+    "made": 2,
+    "asked": 3
+   },
+   "covered_faces_left_out": [
+    40,
+    40
+   ],
+   "tris": [
+    620,
+    140
+   ],
+   "draw_calls": 2,
+   "within_budget": true,
+   "lods_met": true,
+   "silhouette": [
+    0.971
+   ],
+   "parts_as_cards": [
+    0
+   ],
+   "size_m": [
+    1.4,
+    0.76,
+    0.8
+   ],
+   "scale_ok": true,
+   "collision": {
+    "pieces": 1,
+    "tris": 52
+   },
+   "clips": [],
+   "lod0_sha256": "343c53c17b72f929",
+   "notes": [
+    "LOD2 not made: it would keep 140 of LOD1's 140 triangles (100 %; a level keeps at most 75 % of the one above)"
+   ],
+   "prompt": "A sturdy wooden tavern table for four people, with a plank top and four legs joined by stretchers."
+  },
+  {
+   "id": "barrel",
+   "answer": "barrel.luau",
+   "seed": 0,
+   "max_triangles": 1500,
+   "seconds": 0.2,
+   "peak_mb": 59,
+   "exported": true,
+   "khronos": {
+    "files": 3,
+    "checked": 3,
+    "errors": 0,
+    "warnings": 0
+   },
+   "valid_export": true,
+   "check": {
+    "warnings": 0,
+    "support": "all 8 parts reach the ground",
+    "relations": "0/0 hold",
+    "uv": "all parts",
+    "levels_short": null
+   },
+   "check_pass": true,
+   "levels": {
+    "made": 2,
+    "asked": 3
+   },
+   "covered_faces_left_out": [
+    184,
+    90
+   ],
+   "tris": [
+    748,
+    374
+   ],
+   "draw_calls": 4,
+   "within_budget": true,
+   "lods_met": true,
+   "silhouette": [
+    0.94
+   ],
+   "parts_as_cards": [
+    1
+   ],
+   "size_m": [
+    0.625,
+    0.9,
+    0.622
+   ],
+   "scale_ok": true,
+   "collision": {
+    "pieces": 1,
+    "tris": 80
+   },
+   "clips": [],
+   "lod0_sha256": "45c1cc4774a25dd0",
+   "notes": [
+    "LOD2 not made: it would keep 312 of LOD1's 374 triangles (83 %; a level keeps at most 75 % of the one above)"
+   ],
+   "prompt": "A wooden barrel with iron hoops and a lid."
+  },
+  {
+   "id": "chest",
+   "answer": "chest.luau",
+   "seed": 0,
+   "max_triangles": 4000,
+   "seconds": 1.55,
+   "peak_mb": 141,
+   "exported": true,
+   "khronos": {
+    "files": 3,
+    "checked": 3,
+    "errors": 0,
+    "warnings": 0
+   },
+   "valid_export": true,
+   "check": {
+    "warnings": 0,
+    "support": "all 35 parts reach the ground",
+    "relations": "0/0 hold",
+    "uv": "all parts",
+    "levels_short": null
+   },
+   "check_pass": true,
+   "levels": {
+    "made": 2,
+    "asked": 3
+   },
+   "covered_faces_left_out": [
+    872,
+    250
+   ],
+   "tris": [
+    2584,
+    1174
+   ],
+   "draw_calls": 12,
+   "within_budget": true,
+   "lods_met": true,
+   "silhouette": [
+    0.974
+   ],
+   "parts_as_cards": [
+    16
+   ],
+   "size_m": [
+    0.83,
+    0.682,
+    0.544
+   ],
+   "scale_ok": true,
+   "collision": {
+    "pieces": 2,
+    "tris": 144
+   },
+   "clips": [
+    "open",
+    "peek"
+   ],
+   "lod0_sha256": "702fbe66c9ff2b98",
+   "notes": [
+    "LOD2 not made: it would keep 965 of LOD1's 1174 triangles (82 %; a level keeps at most 75 % of the one above)"
+   ],
+   "prompt": "A wooden treasure chest with iron bands and a lid that opens."
+  },
+  {
+   "id": "pine",
+   "answer": "pine.luau",
+   "seed": 11,
+   "max_triangles": 1500,
+   "seconds": 0.14,
+   "peak_mb": 44,
+   "exported": true,
+   "khronos": {
+    "files": 3,
+    "checked": 3,
+    "errors": 0,
+    "warnings": 0
+   },
+   "valid_export": true,
+   "check": {
+    "warnings": 0,
+    "support": "all 8 parts reach the ground",
+    "relations": "0/0 hold",
+    "uv": "all parts",
+    "levels_short": null
+   },
+   "check_pass": true,
+   "levels": {
+    "made": 2,
+    "asked": 3
+   },
+   "covered_faces_left_out": [
+    39,
+    24
+   ],
+   "tris": [
+    353,
+    252
+   ],
+   "draw_calls": 3,
+   "within_budget": true,
+   "lods_met": false,
+   "silhouette": [
+    0.903
+   ],
+   "parts_as_cards": [
+    0
+   ],
+   "size_m": [
+    3.12,
+    6.3,
+    3.12
+   ],
+   "scale_ok": true,
+   "collision": {
+    "pieces": 1,
+    "tris": 27
+   },
+   "clips": [],
+   "lod0_sha256": "0c7539847af0f071",
+   "notes": [
+    "LOD1: 252 triangles, over its target 177: made again at the least detail it allows (round parts keep 6 sides or more) and nothing thinner than 0.38 m left to drop without losing the silhouette",
+    "LOD2 not made: it would keep 252 of LOD1's 252 triangles (100 %; a level keeps at most 75 % of the one above)"
+   ],
+   "prompt": "A tall pine tree."
+  },
+  {
+   "id": "fence",
+   "answer": "fence.luau",
+   "seed": 0,
+   "max_triangles": 800,
+   "seconds": 0.14,
+   "peak_mb": 44,
+   "exported": true,
+   "khronos": {
+    "files": 3,
+    "checked": 3,
+    "errors": 0,
+    "warnings": 0
+   },
+   "valid_export": true,
+   "check": {
+    "warnings": 0,
+    "support": "all 21 parts reach the ground",
+    "relations": "0/0 hold",
+    "uv": "all parts",
+    "levels_short": null
+   },
+   "check_pass": true,
+   "levels": {
+    "made": 2,
+    "asked": 3
+   },
+   "covered_faces_left_out": [
+    4,
+    8
+   ],
+   "tris": [
+    428,
+    296
+   ],
+   "draw_calls": 3,
+   "within_budget": true,
+   "lods_met": false,
+   "silhouette": [
+    0.983
+   ],
+   "parts_as_cards": [
+    0
+   ],
+   "size_m": [
+    2.5,
+    1.22,
+    0.155
+   ],
+   "scale_ok": true,
+   "collision": {
+    "pieces": 1,
+    "tris": 38
+   },
+   "clips": [],
+   "lod0_sha256": "93eddc5802a382cc",
+   "notes": [
+    "LOD1: 296 triangles, over its target 214: made again at the least detail it allows (round parts keep 6 sides or more) and nothing thinner than 0.15 m left to drop without losing the silhouette",
+    "LOD2 not made: it would keep 296 of LOD1's 296 triangles (100 %; a level keeps at most 75 % of the one above)"
+   ],
+   "prompt": "A section of wooden picket fence that can be repeated along a path."
+  },
+  {
+   "id": "stone_wall",
+   "answer": "stone_wall.luau",
+   "seed": 7,
+   "max_triangles": 3000,
+   "seconds": 0.39,
+   "peak_mb": 48,
+   "exported": true,
+   "khronos": {
+    "files": 3,
+    "checked": 3,
+    "errors": 0,
+    "warnings": 0
+   },
+   "valid_export": true,
+   "check": {
+    "warnings": 0,
+    "support": "all 43 parts reach the ground",
+    "relations": "0/0 hold",
+    "uv": "all parts",
+    "levels_short": null
+   },
+   "check_pass": true,
+   "levels": {
+    "made": 2,
+    "asked": 3
+   },
+   "covered_faces_left_out": [
+    10,
+    7
+   ],
+   "tris": [
+    1882,
+    509
+   ],
+   "draw_calls": 3,
+   "within_budget": true,
+   "lods_met": true,
+   "silhouette": [
+    0.965
+   ],
+   "parts_as_cards": [
+    0
+   ],
+   "size_m": [
+    3.004,
+    1.251,
+    0.597
+   ],
+   "scale_ok": true,
+   "collision": {
+    "pieces": 3,
+    "tris": 204
+   },
+   "clips": [],
+   "lod0_sha256": "7b61a6b3a7755671",
+   "notes": [
+    "LOD2 not made: it would keep 509 of LOD1's 509 triangles (100 %; a level keeps at most 75 % of the one above)"
+   ],
+   "prompt": "A section of dry stone wall a little over a metre high that can be repeated."
+  }
+ ]
+}

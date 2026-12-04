@@ -7,18 +7,23 @@
   - [x] 2.2 IR v1 (2026-12-04): `src/ir.rs` şema + doğrulayıcı; bilinmeyen alan, yinelenen anahtar, yanlış tip, aralık dışı → E_SCHEMA + JSON yolu + "did you mean"; `.json` sahne gibi look/build/check/render'a giriyor; `forge ir` normalleştirilmiş IR + açılmış düğüm ağacı + ilişkiler; collision/LOD istenirse uyarı (soft), `max_triangles`/`generate_uv` hard.
   - [x] 2.3 Bina üreticisi (2026-12-04): `src/gen_building.luau` (`building{}`), prelude'da `strut{}` ve `constraints{}`. Rehberin ev IR'ı: 127 parça, 1.520 üçgen, 23/23 ilişki, destek uçları 0 mm. 8 uç şekilde (3×3 kulübe … 20×20, 4 kat) bütün ilişkiler geçiyor; tarama dar evde gerçek bir üretici hatası yakaladı (destek duvar dışına düşüyordu, düzeltildi). Görseller: `2026-12-04 IR ev ve el yapımı ev.png`, `2026-12-04 bina üreticisi 8 şekil.png`.
 - [x] 3. Oyuna hazır paket (2026-12-04 gece): `forge pack` → `out/<ad>/`: malzemeye göre birleşmiş LOD0 (ev 127 parça → 6 draw call; animasyonlu sandık 37 → 12, klipler duruyor), LOD1/LOD2 (hedefler tutuyor, siluet ≥ 0,95), dışbükey collision parçaları (Godot `-convcolonly`), thumbnail, önizleme, normalleştirilmiş IR ya da .luau, `asset.json`, `quality.json`, `LICENSE.txt`. Khronos 0 hata/0 uyarı; Godot 4.7.1 içe aktarma testi `tools/godot_check.sh` 4 pakette geçti. Görsel: `2026-12-04 oyun paketi LOD ve collision.png`.
-  - [ ] Gizli yüz silme: duvara yapışık yüzler (ahşap iskeletin arka yüzü, pencere camının arkası) hiç görünmüyor → LOD0'da da üçgen tasarrufu
-  - [ ] LOD2'de ahşap iskelet düşüyor (siluet 0,988 ama renk farkı 0,095): sahibin gözü karar versin; gerekirse iskelet tek parça "yüzey deseni"ne indirgenir
+  - [x] Gizli yüz silme (2026-12-04): aynı çapadaki kapalı parçanın içinde kalan yüz yazılmıyor; ev 1.520 → 970, sandık 3.456 → 2.584, varil 932 → 748. 5.000–8.000 ışınla 8 LOD0'da (ve kapağı açık sandıkta) görüntü farkı 0
+  - [x] LOD2'de ahşap iskelet (2026-12-04, karar 1): alt seviyelerde kart (yalnız dış yüz); evin uzak seviyesi 304 üçgen, çatkının tamamı duruyor
   - [ ] Animasyonlu varlıkta collision dinlenme pozunda; hareketli parçanın parçası animasyonu izlemiyor (sandık kapağı açılınca collision kapalı kalır)
   - [ ] Kalınlık ölçüsü kıvrık tüplerde fazla çıkıyor (yerel kutu); gerekirse `query::Solid::long_axis` ile yönlü kutu
 - [x] Hareket kontrolü hızı (2026-12-04 gece): sandık `forge check` 13,5 → 2,2 sn, aslan 2,5 sn, rapor byte düzeyinde aynı. BVH gerekmedi: zamanın %70'i sarım sayısında (BVH onu hızlandırmaz), pozlar paralel ölçülüyor ve bir çiftin dinlenme derinliği bir kez hesaplanıyor (tek çekirdekte de 8,4 sn). Bir gün gerekirse: hızlı sarım sayısı (Barill 2018).
-- [ ] Unity import testi için test projesini yeniden kur (`tools/unity/ForgeGlbTest.cs`), RAM'e dikkat ederek
+- [x] Unity import testi (2026-12-04, karar 3): `tools/unity_check.sh` (Unity 6 + glTFast 6.21.0, ~1,2 GB), 8/8 paket geçti
 - [x] Sabit benchmark seti (rehber §7, 2026-12-04 gece): `bench/set-v1` (8 istek, seed, bütçe, ölçü aralığı) + `tools/bench.py` (bekçi altında `forge pack`, Khronos, metrikler, json/md/png). Sonuç: dışa aktarım 8/8, kontrol 8/8, bütçe 8/8, ölçek 8/8, LOD hedefi 1/8, ~3 sn, 145 MB, 0 $. Set collision kusurlarını yakaladı, düzeltildi (`collide = false`, ince parça grupları, birleştirme). Görseller: `2026-12-04 benchmark seti v1.png`, `2026-12-04 benchmark collision.png`.
-  - [ ] Küçük, zaten düşük poligonlu varlıklarda LOD hedefleri tutmuyor (7/8): hedefler üçgen sayısına göre mi ayarlansın (ör. 1.000 altında tek ya da iki seviye), yoksa çit ve çam için impostor (düz kart) mı? Sahibin kararı
+  - [x] LOD hedef politikası (2026-12-04, karar 2): %75 kuralı, seviye sayısı varlığa uyar, kopya seviye yok; hedefler 1/8 → 6/8 (`bench/results/2026-12-04-set-v1-lod.md`)
+  - [ ] Çit ve çam LOD1 hedefin üstünde (296/214, 252/177): ağaçlar ve çitler için impostor (düz kart, uzak seviye) sonraki adım
   - [ ] Benchmark'ın AI adımı: aynı 8 isteğe cevabı Claude yazsın, düzeltme sayısı ve süre ölçülsün (şu an cevaplar elle, `fix_count` ölçülmedi)
-  - [ ] İnsan tercihi ve Blender MCP karşılaştırması: sahip varken (Blender MCP sahibin canlı Blender'ını sürüyor)
+  - [ ] **Önerilen deney (sahibin "iyi çalışsın" yönü, sahibin onayıyla):** bir üreteç ailesi (kaya seti ya da tavern mobilyası) + 20 varyasyon. Geçme: 20/20 teknik kontrol, toplam < 1 saat, kör A/B'de CC0 insan yapımı paketlere (Kenney, Quaternius, KayKit) karşı ≥ %40 tercih (sahip hariç 3+ kişi)
+  - [x] Blender karşılaştırması (2026-12-04, karar 5): `bench/blender-baseline/measure.py`, sandalye + varil + taş duvar, iki taraf aynı ölçülerle, kör A/B sayfası + ayrı anahtar (`bench/results/2026-12-04-blender-baseline*`)
+  - [ ] İnsan tercihi: kör A/B sayfasını forge'un hallerini hiç görmemiş 3+ kişiye göster (sahip forge'unkileri gördü, onun için tam kör değil); anahtarı seçimden sonra aç
+  - [ ] **forge taş duvarı (karşılaştırmanın bulduğu):** gövdenin %10'u ışık geçiriyor (14 mm derzler + duvarı boydan geçen pahlar), tekrar edince %20,7 + dikiş. Cevapta derzleri kapat, duvar boyunca giden kenarları keskin bırak, profili 3 m döngüde kur (dişli uçlar)
+  - [ ] Motora iki kontrol: `repeat = 3.0` diyen sahnede uç uca ekleme dikişi ve boşluğu; duvar gibi varlıklarda içinden geçen ışık oranı. Benchmark bunları raporlasın
   - [ ] Bitki malzeme ön ayarları (`needles`, `leaves`, `bark`): çamın yeşilleri elle yazıldı
-  - [ ] Unity için collision: `-convcolonly` düğümlerinden convex MeshCollider kuran küçük editör betiği
+  - [x] Unity için collision (2026-12-04, karar 4): `tools/unity/ForgePack.cs` paketten prefab kuruyor (LODGroup, convex MeshCollider, Animator controller)
   - [ ] İnce grup hull'u altındaki boşluğu da dolduruyor (masa bir blok, sandalye tek kama). Oyun propu için olağan; gerekirse grup içinde de sığ boşluk kuralı
 
 > Aşağıdaki aslan/ML maddeleri rehberin ilk kapsamı dışında: sahip yeniden açana kadar beklemede.

@@ -1,0 +1,18 @@
+{
+ "sheet": "2026-12-04-blender-baseline-ab.png",
+ "key": {
+  "chair": {
+   "A": "forge",
+   "B": "blender"
+  },
+  "barrel": {
+   "A": "blender",
+   "B": "forge"
+  },
+  "stone_wall": {
+   "A": "forge",
+   "B": "blender"
+  }
+ },
+ "note": "a random choice per row (SystemRandom), stored only here"
+}

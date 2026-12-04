@@ -1,17 +1,20 @@
 # forge — Başlangıç
 
-> [!summary] Sahip için 1 dakikalık özet (2026-12-04 sabah)
-> **Gece biten (sen uyurken, "sormadan bitir" dediğin için):**
-> 1. **IR v1 + bina üreticisi** (`1b660db`): asset artık bir JSON tarifinden de çıkıyor (`examples/medieval_house.json`); hatalı tarif JSON yolu ve "did you mean" önerisiyle reddediliyor. `building{}` rehberin evini 127 parça, 1.520 üçgenle kuruyor; 23 ilişkinin hepsi tutuyor. 8 uç şekilde test edildi.
-> 2. **Oyuna hazır paket `forge pack`** (`9cbac02`): LOD0 (ev 127 parça → 6 draw call), LOD1 ve LOD2 (siluet korunuyor), collision parçaları, thumbnail, önizleme, asset.json, kalite raporu, lisans. Godot 4.7.1'e gerçek içe aktarma testi geçti; Khronos doğrulayıcısı 0 hata verdi.
-> 3. **Hareket kontrolü 6 kat hızlandı** (`fcc3a88`): sandık 13,5 sn'den 2,2 sn'ye indi, sonuç aynı.
-> 4. **Sabit benchmark seti** (rehber §7; `f79412e`, `183e2e1`): ev, sandalye, masa, varil, sandık, çam, çit, taş duvar tek komutla (`python3 -I tools/bench.py`) paketlenip ölçülüyor. Geçerli dışa aktarım 8/8, teknik kontrol 8/8, bütçe 8/8, ölçek 8/8; hepsi ~3 sn, 145 MB, 0 $. **LOD hedefleri 1/8**: küçük, zaten düşük poligonlu varlıklar siluet bozulmadan daha fazla inmiyor; rapor bunu açıkça "tutmadı" diye yazıyor. Set üç collision kusuru yakaladı (masa ve çitte hiç collision yoktu, duvar 37 parçaydı, çamın iğneleri collision alıyordu); düzeltildi: masa, çit, sandalye 1 parça, duvar 3, çam yalnız gövde, ev 8. Yeni: `box{ chamfer }` (ucuz pah), `mat{ preset = "oak" }`, `collide = false`.
+> [!summary] Sahip için 1 dakikalık özet (2026-12-04 öğlen)
+> **Bekleyen beş kararı sen bana bıraktın; verdim ve uyguladım:**
+> 1. **Evin uzak seviyesinde ahşap çatkı kalıyor**, kart olarak (duvara yaslanan ince parçanın yalnız dış yüzü). Uzak seviye 304 üçgen, çatkının tamamı duruyor (eskisi 296'ydı ve çatkı yoktu). Üstüne **kapalı yüz silme**: başka parçanın içinde kalan yüz hiç yazılmıyor. Ev 1.520 → 970 üçgen, sandık 3.456 → 2.584; görüntü birebir aynı (ışın testi 0 fark).
+> 2. **LOD politikası:** üsttekinin %75'inden fazlasını tutacak seviye yapılmıyor; kopya seviye yok, seviye sayısı varlığa uyuyor. LOD hedefleri **1/8 → 6/8**. Çit ve çam hâlâ hedefin üstünde; impostor sonraki iş.
+> 3. **Unity testi yapıldı:** Unity 6 + glTFast, 8 paketin hepsi geçti. Test 3 gerçek hata buldu, düzeltildi.
+> 4. **Unity editör betiği:** `tools/unity/ForgePack.cs`, paketten tek tıkla prefab (LODGroup, collider, animasyon controller'ı).
+> 5. **Blender karşılaştırması:** sandalye, varil, taş duvar; Blender arayüzsüz, aynı ölçüler. Blender'ın ilk çıktıları geçerli glb ama havada parçalar, açık kenarlar ve ışık geçiren duvar vardı (forge bunları kendiliğinden yakalıyor). Düzeltmelerden sonra temiz. **Karşılaştırma forge'un duvarında da kusur buldu:** gövdenin %10'u ışık geçiriyor, tekrar edince dikiş var. forge'un artısı: LOD, collision, 2–4 draw call (Blender'da 7–64), daha kısa kod.
 >
-> **Bakılacak görseller** (`Görseller/`): `2026-12-04 benchmark seti v1.png` (8 varlık) · `2026-12-04 benchmark collision.png` (her birinin collision'ı) · `2026-12-04 oyun paketi LOD ve collision.png` · `2026-12-04 IR ev ve el yapımı ev.png` · `2026-12-04 bina üreticisi 8 şekil.png`
+> **Senin yönün (kayıtlı):** "iyi çalışan bir şey yapalım". "İyi"yi kör testte insanlar söyleyecek.
 >
-> **Senin kararın:** (1) Evin LOD2'sinde ahşap iskelet düşüyor (siluet aynı, renk farkı %9,5): kabul mü? (2) Küçük varlıklarda LOD hedefleri: üçgen sayısına göre gevşetelim mi (ör. 1.000 altına bir ya da iki seviye), yoksa çit ve çam için impostor (düz kart) mı? (3) Unity içe aktarma testi (~2-3 GB RAM): yanındayken mi? (4) Collision Godot adlandırmasıyla yazılıyor; Unity için küçük bir editör betiği gerekiyor. (5) Benchmark'ta insan tercihi ve Blender MCP karşılaştırması senin katılımını istiyor.
+> **Bakılacak görseller** (`Görseller/`): `2026-12-04 Blender karşılaştırması kör A-B.png` (anahtar `bench/results/2026-12-04-blender-baseline-ab-key.json`; seçmeden açma) · `2026-12-04 taş duvar tekrar dikişi forge ve Blender.png` · `2026-12-04 LOD kartlar ve kapalı yüzler.png` · `2026-12-04 Unity prefab LOD ve collision.png` · `2026-12-04 benchmark seti v1 LOD kuralı.png` · `2026-12-04 Blender cevapları beş yön.png`
 >
-> **Sıradaki önerim:** benchmark'ın AI adımı (aynı 8 isteğe cevabı Claude yazsın; düzeltme sayısı ve süre ölçülsün) ya da gizli yüz silme. Ayrıntı `04 Günlük`'te.
+> **Senin kararın:**
+> (1) Kör A/B'yi forge'un hallerini hiç görmemiş 3+ kişiye gösterelim mi?
+> (2) Sıradaki: forge'un taş duvarını düzeltip motora "uç uca ekleme" ve "ışık geçirme" kontrollerini koymak mı, yoksa önerdiğim üreteç ailesi deneyi mi (20 varyasyon, CC0 paketlere karşı kör A/B)? Benim önerim: önce duvar ve kontroller (kısa, kendi kusurumuz), sonra deney.
 
 Yalnızca terminalden, AI (Claude Code) ile sürülen kendi 3D motorumuz. Blender yok, el ile düzenleme yok:
 sahne bir `.luau` betiği, motor onu modele, glb'ye, görüntüye ve videoya çevirir.
@@ -29,8 +32,8 @@ sahne bir `.luau` betiği, motor onu modele, glb'ye, görüntüye ve videoya çe
 2. PNG'ye bak, JSON'daki uyarıları düzelt (yere değme, delik, ters yüz, kopuk parça)
 3. Bitince `forge build x.luau` → `out/x.glb` (+ kontrol raporu), `forge render`, `forge turntable`
 4. glb'yi bağımsız doğrula: `python3 -I tools/validate_glb.py out/x.glb`
-5. Oyun için: `forge pack x.luau` (ya da `x.json`) → `out/x/` (LOD0/1/2, collision, thumbnail, asset.json, lisans); Godot testi `tools/godot_check.sh out/x`
-6. Ölçüt: `python3 -I tools/bench.py` → `bench/results/<tarih>-set-v1.{json,md,png}` (sabit 8 varlık; bir değişikliğin neyi etkilediğini LOD0 özetleri söylüyor)
+5. Oyun için: `forge pack x.luau` (ya da `x.json`) → `out/x/` (LOD0 ve kuralın izin verdiği alt seviyeler, collision, thumbnail, asset.json, lisans); motor testleri `tools/godot_check.sh out/x`, `tools/guard.sh 6000 1500 tools/unity_check.sh out/x`; Unity'de prefab `tools/unity/ForgePack.cs`
+6. Ölçüt: `python3 -I tools/bench.py [--tag ad]` → `bench/results/<tarih>-set-v1[-ad].{json,md,png}` (sabit 8 varlık; bir değişikliğin neyi etkilediğini LOD0 özetleri söylüyor). Blender karşılaştırması: `python3 -I bench/blender-baseline/measure.py`
 
 ## Notlar
 - [[01 Mimari]] · [[02 Kararlar]] · [[03 Yapılacaklar]] · [[04 Günlük]] · [[06 Ana Rehber]] · [[07 Analiz 2026-12-04]]
