@@ -1,0 +1,61 @@
+{
+ "made": "2026-12-04T11:49",
+ "pictures": [
+  "vault/Görseller/2026-12-04 kör test 1 sandalye.png",
+  "vault/Görseller/2026-12-04 kör test 2 fıçı.png",
+  "vault/Görseller/2026-12-04 kör test 3 taş duvar.png",
+  "vault/Görseller/2026-12-04 kör test hepsi bir arada.png"
+ ],
+ "sides": {
+  "A": "forge, left",
+  "B": "Blender, right"
+ },
+ "sides_note": "fixed by the owner's choice; people tend to favour the left picture a little, which helps A",
+ "models": "LOD0 as a game gets it: forge's pack, the Blender baseline's export; same studio, same colours",
+ "forge_commit": "f3d7962",
+ "blender": "4.5.12 LTS",
+ "models_sha256": {
+  "chair": {
+   "forge": "aa2717e1f4ff8baa52d79f4c50bfac29e5edb22d707a872aee20b5ae8940589b",
+   "blender": "74c4e464404b13af27f59dcae3ccd0157939225c42c689c24de475154b5d01e0"
+  },
+  "barrel": {
+   "forge": "45c1cc4774a25dd038c580495230a4581ad5503793b8ae49c00a1a53891209c5",
+   "blender": "846b4368550d37a362feea6fa6c29b5a300d30ee54bdabfd4488455dd8758d3a"
+  },
+  "stone_wall": {
+   "forge": "7b61a6b3a775567141f26f7721952b03302eb9139ef723ce425c109325895198",
+   "blender": "63d6ea81e26fc03d51f63ea19b56c19f60064fdc1884603b4c25281a11fe0a3c"
+  }
+ },
+ "ask": "people who have not seen forge's models; one answer per question, A or B; nothing said about how they were made",
+ "reading_rule": "per question and over all answers: forge holds up against the hand-tuned Blender answer if A gets at least 40 % of the answers (the bar set for the generator-family test); with fewer than 5 people it is a hint only",
+ "guess_before_answers": {
+  "by": "Claude, before any answer: an AI's guess (E0), kept only to check calibration",
+  "A_share": {
+   "chair": 0.35,
+   "barrel": 0.5,
+   "stone_wall": 0.4
+  },
+  "why": {
+   "chair": "B's seat shows its planks and rails under it; A has a solid seat",
+   "barrel": "the two are nearly the same; A adds a bung on the side",
+   "stone_wall": "A has more dry-stone character, but B is neater and its two copies meet without a seam"
+  }
+ },
+ "answers": {
+  "chair": {
+   "A": null,
+   "B": null
+  },
+  "barrel": {
+   "A": null,
+   "B": null
+  },
+  "stone_wall": {
+   "A": null,
+   "B": null
+  }
+ },
+ "people": null
+}

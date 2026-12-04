@@ -13,7 +13,7 @@
 > **Bakılacak görseller** (`Görseller/`): `2026-12-04 Blender karşılaştırması kör A-B.png` (anahtar `bench/results/2026-12-04-blender-baseline-ab-key.json`; seçmeden açma) · `2026-12-04 taş duvar tekrar dikişi forge ve Blender.png` · `2026-12-04 LOD kartlar ve kapalı yüzler.png` · `2026-12-04 Unity prefab LOD ve collision.png` · `2026-12-04 benchmark seti v1 LOD kuralı.png` · `2026-12-04 Blender cevapları beş yön.png`
 >
 > **Senin kararın:**
-> (1) Kör A/B'yi forge'un hallerini hiç görmemiş 3+ kişiye gösterelim mi?
+> (1) Kör test: soru resimleri hazır (`Görseller/2026-12-04 kör test …`, solda forge = A, sağda Blender = B, isim yok). Sen soruyorsun; sayıları bana yaz, kayda ben geçireyim.
 > (2) Sıradaki: forge'un taş duvarını düzeltip motora "uç uca ekleme" ve "ışık geçirme" kontrollerini koymak mı, yoksa önerdiğim üreteç ailesi deneyi mi (20 varyasyon, CC0 paketlere karşı kör A/B)? Benim önerim: önce duvar ve kontroller (kısa, kendi kusurumuz), sonra deney.
 
 Yalnızca terminalden, AI (Claude Code) ile sürülen kendi 3D motorumuz. Blender yok, el ile düzenleme yok:

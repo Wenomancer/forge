@@ -2,7 +2,7 @@
 # blind A/B sheet and for looking at an asset from every side.
 # usage: Blender -b --factory-startup --python bench/blender-baseline/shots.py -- <jobs.json>
 #   jobs.json: [{"glb": "/abs/a.glb", "png": "/abs/a_front.png", "view": "front|right|back|top|iso|iso_back", "px": 800,
-#                "tile": 3.0 (optional: a second copy this far along X)}, ...]
+#                "tile": 3.0 (optional: a second copy this far along X), "aspect": 2.5 (optional: width / height)}, ...]
 # The front of an asset faces glTF +Z, which the importer turns into Blender -Y.
 import json
 import math
@@ -82,7 +82,8 @@ def shoot(job):
     cam.rotation_euler = (centre - cam.location).to_track_quat("-Z", "Y").to_euler()
     cam.data.clip_end = radius * 40
     px = job.get("px", 800)
-    sc.render.resolution_x = sc.render.resolution_y = px
+    sc.render.resolution_x = px
+    sc.render.resolution_y = int(round(px / job.get("aspect", 1.0)))
     sc.render.filepath = job["png"]
     bpy.ops.render.render(write_still=True)
 
