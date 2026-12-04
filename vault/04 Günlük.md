@@ -285,3 +285,19 @@
   - Testler: 40 birim + 8 geçersiz girdi + 2 ilişki = 50/50, 0 uyarı. Tepe bellek ~1 GB (bekçiyle, `-j 4`, 2 test iş parçacığı).
   - Ölçek: 12.000 parçalı sahne 0,19 sn / 75 MB (aday çiftler x ekseninde taranıyor, n² değil). Havada grup uyarıları ilk 20 ile sınırlı, gerisi tek satırda sayılıyor.
   - Görsel: `Görseller/2026-12-04 balkon desteği ilişki kontrolü.png`.
+- **2026-12-04 gece — rehber adım 2.2 + 2.3: IR v1 ve bina üreticisi (sahip uyurken, "sormadan bitir"):**
+  - IR v1 (`src/ir.rs`): `schema_version`, `asset`, `seed`, `style`, `units`, `generator`, `structure`, `parts`, `materials`, `constraints`. Kendi doğrulayıcımız: yinelenen anahtar, bilinmeyen alan, yanlış tip, aralık dışı hepsi `E_SCHEMA` ve JSON yolu (`$.structure.flors: unknown field (did you mean 'floors'?)`). Bozuk JSON `E_SYNTAX` + satır/sütun.
+  - `.json` dosyası sahne gibi `look/check/build/render`'a giriyor. `forge ir` normalleştirilmiş IR'ı, açılmış düğüm ağacını ve ilişkileri basıyor. `forge new ev.json` rehberin evini yazıyor.
+  - 16 malzeme ön ayarı (aged_plaster, red_tiles, dark_wood, …), rol başına varsayılan; ön ayar + üzerine renk/pürüz yazılabiliyor.
+  - `constraints`: `max_triangles` ve `generate_uv` hard (bozuksa `build` glb yazmıyor), `generate_collision` ve `lod_levels` şimdilik uyarı (adım 3'te gelecek). Sahnede de `constraints{}`.
+  - Prelude'a `strut{ a, b, na, nb, size, face }`: iki çapa arasında kiriş, uçları bağlandığı yüzeye tam gömülecek kadar uzuyor (glam `from_rotation_arc` ile aynı Rodrigues dönüşü). 16,7 mm türü boşluk yapısal olarak oluşamıyor.
+  - Bina üreticisi (`src/gen_building.luau`, `building{}`): kaide, cumbalı (jetty) katlar, beşik ya da düz çatı, baca. Cepheler ~2 m bölmelere ayrılıyor, her katta aynı sayıda. Pencereler önce simetrik çiftler; kapı ve balkon kapısı bölme ortasında; ahşap dikmeler bölme sınırında, payandalar köşe bölmelerde, ara kirişler diğer boş bölmelerde. Seed bacanın köşesini ve payandaların yönünü seçiyor.
+  - Üretici kendi ilişkilerini bildiriyor (ev için 23): kaide → kat → kat → çatı taşıma, pencere/kapı/ahşap → duvar teması, balkon desteği → duvar + güverte. Çelişen istekler `E_CONSTRAINT` ve ne değişmeli: tek katta balkon, boş bölmeden fazla pencere, taş kattan ibaret evde ahşap iskelet, kapıyla balkon desteklerinin sığmaması.
+  - Balkon önce planlanıyor: destek uçları zemin kat duvarına düşmeli; kapı gerekirse yan bölmeye kayıyor, desteğe çarpacak pencere bölmesi boş kalıyor.
+  - İlişki adları artık betiğin yazdığı yolla da eşleşiyor (`floor_2/walls`); glb'de adlar benzersiz kalıyor (`walls_2`).
+  - Bir sahnede birden çok bina: aynı görünüşteki malzemeler binalar arasında paylaşılıyor.
+  - Sonuç: rehberin evi 127 parça, 1.520 üçgen (sınır 5.000), 6 malzeme, UV her parçada, 127 parçanın hepsi zemine bağlı, 23/23 ilişki, destek uçları 0 mm. El yapımıyla aynı ölçü (7,26 × 9,6 m), görünüş çok yakın.
+  - Tarama testi (8 uç şekil) dar evde (3 m, jetty 0,6) gerçek bir hata yakaladı: balkon desteği zemin kat duvarının 30 cm dışına düşüyordu (240 mm boşluk raporlandı). Düzeltildi.
+  - Testler: 43 birim + 6 bina + 8 geçersiz girdi + 2 ilişki = 59/59, 0 uyarı. Aynı IR iki kez → byte düzeyinde aynı glb.
+  - Regresyon: 5 örnek + baseline ev glb'leri byte düzeyinde aynı.
+

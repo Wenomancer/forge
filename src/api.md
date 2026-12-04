@@ -7,6 +7,7 @@ Conventions: meters, **Y up**, the asset's **front faces +Z**, ground is y = 0. 
 `rot = {x, y, z}` applied X, then Y, then Z (world axes). Vectors are `{x, y, z}` or a single number.
 
 ## Workflow (for the AI)
+0. For a building, start from an IR file instead (see "IR files and generators"): `forge new house.json`.
 1. Write/edit `name.luau`.
 2. `forge look name.luau` → contact sheet PNG (front / side / top / 3-4) + check report. Read the PNG.
 3. Fix what is wrong (proportions, floating parts, holes), repeat.
@@ -55,6 +56,7 @@ alphaMode MASK, doubleSided.
 | `tube{}` | `path` = list of `{x,y,z}`, `r` or `radii` (one per point, 0 = pointed), `seg` (12), `caps` (true), `smooth` (0 = straight segments, n = n extra points per segment) |
 | `plane{}` | `size` = `{w, d}` on XZ facing +Y, `div` (1) |
 | `group{}` | only children |
+| `strut{}` | a beam between two anchor points: `a`, `b`, `size` (0.1, or `{width, thickness}`), `na`, `nb` = the outward normals of the surfaces it joins at `a` / `b`: each end then reaches just into its surface, flush, never short; `face` = the direction `thickness` is measured along (a facade's normal), for beams lying in a facade |
 
 ## Sculpt (organic shapes: creatures, rocks, blobs)
 ```lua
@@ -119,6 +121,10 @@ below the surface's lowest point (feet stay on the ground; the walk check judges
 - `copy(node, {at =, rot =, scale =, name =, mat =})` → deep copy.
 - 2D outlines: `shape.circle(r, n)`, `shape.rect(w, h)`, `shape.rrect(w, h, r, seg)`, `shape.star(points, r_out, r_in)`, `shape.ngon(n, r)`.
 - Standard Luau: `math`, `string`, `table`, loops, functions. `print()` writes to stderr.
+- `building{ name =, seed =, structure = {...}, parts = {...}, materials = {...}, at =, rot = }` → a whole building
+  (the generator of IR files, same sections and checks, see below); it declares its own relations.
+- `constraints{ max_triangles = 5000, generate_uv = true }`: requirements on the result, at most once per scene
+  (see "IR files and generators").
 
 ## Animation
 Put clips before `return`. A track moves one named node (usually a `group` placed at the pivot: hinge, joint,
@@ -237,7 +243,8 @@ forge batch <scene> --jobs jobs.jsonl [--cams side=-90:5,front=0:5,q34=-40:20] [
 --param name=value | --params file.json   # knob values (any command)
 --draft [3]                  # draft quality: sculpt voxels 3x coarser, no triangle reduction or baked occlusion
                              # (lion: 12 s -> ~0.5 s); for previews and data, never for delivery
-forge new <file.luau>        # template
+forge new <file.luau>        # template scene; a .json name writes the guide's house as an IR file
+forge ir <file.json>         # validate an IR file, print it normalized + the expanded node tree + its relations
 forge api                    # this text
 ```
 `forge sprites` writes a 2D sprite sheet: transparent frames, one row per facing (S = towards the viewer, E = screen
@@ -275,15 +282,61 @@ along its longest axis, so a strut turned the wrong way (one end in the air) fai
 `check` also reports `support`: every part must reach the asset's lowest point through parts it touches;
 a part or a group of touching parts that does not is reported as floating.
 
+## IR files and generators
+An IR file (`.json`) describes an asset by meaning instead of geometry; a generator turns it into parts and the
+relations between them. `look`, `check`, `build`, `render`, ... take it like a scene (no `--param`, no `batch`).
+```json
+{
+  "schema_version": 1,
+  "asset": "medieval_house",
+  "seed": 42,
+  "generator": "building",
+  "structure": { "floors": 2, "width": 6, "depth": 8, "roof": "gable" },
+  "parts": { "windows": 6, "chimney": true, "balcony": true, "timber_frame": true },
+  "materials": { "walls": "aged_plaster", "roof": "red_tiles", "frame": "dark_wood" },
+  "constraints": { "max_triangles": 5000, "generate_uv": true, "generate_collision": true, "lod_levels": 3 }
+}
+```
+Top level: `schema_version` (1, required), `asset` (name: letters, digits, `_`, `-`), `generator` (`building`,
+required), `seed` (0), `description`, `style` (`stylized_low_poly`), `units` (`meters`). Unknown fields, duplicate
+keys and wrong types are errors that name the JSON path (`$.structure.flors: unknown field (did you mean 'floors'?)`).
+`forge ir` prints the file with every default filled in.
+
+`building` sections (defaults in brackets):
+- `structure`: `floors` 1..4 (2), `width` 3..20 (6) and `depth` 3..20 (8) of the ground floor in m, `floor_height`
+  2.4..4 (2.8), `roof` `gable` | `flat`, `roof_pitch` 15..60° (40), `overhang` 0..1 (0.4), `jetty` 0..0.6 (0.1: each
+  floor sticks out this much over the one below on every side).
+- `parts`: `windows` 0..64 (6), `door` (true), `chimney` (true), `balcony` (false: floor 2, over the middle of the
+  front), `timber_frame` (false: posts, beams, braces on the plaster floors), `stone_base` (true: the ground floor
+  is stone).
+- `materials`, by role: `walls`, `base` (stone ground floor), `plinth`, `roof`, `frame` (timber, doors, window
+  frames), `glass`, `chimney`. A preset name, or `{ "preset": "oak", "color": "#rrggbb", "rough": 0..1, "metal": 0..1 }`
+  (a preset with overrides, or plain values with `color`). Presets: aged_plaster, white_plaster, stone, dark_stone,
+  sandstone, brick, red_tiles, slate, thatch, dark_wood, oak, pine, painted_green, painted_blue, glass, iron.
+
+How it builds: plinth, stacked floors, gable (with two roof slabs and a ridge) or flat roof (slab and parapet),
+chimney. Each facade is split into bays of about 2 m, the same count on every floor: windows (symmetric pairs
+first: front, sides, back), the door and the balcony door take bay centres; timber posts stand on bay boundaries,
+braces fill empty end bays and rails the other empty bays. Braces and balcony brackets are `strut`s, flush with
+both surfaces they join. The seed picks the chimney's corner and the braces' lean; the same IR gives the same bytes.
+Requests that contradict each other fail with `E_CONSTRAINT` and say what to change (a balcony needs 2 floors;
+more windows than free bays; a timber frame needs a plaster floor; a door and balcony brackets that do not fit).
+
+`constraints` (also `constraints{}` in a scene): `max_triangles` (hard: `build` refuses over it), `generate_uv`
+(true; hard: every part needs texture coordinates), `generate_collision` (false), `lod_levels` 1..4 (1). The last
+two are reported as warnings: forge does not make collision proxies or LODs yet. `check` lists every constraint
+with its result under `"constraints"`.
+
 ## Errors and limits
 Every failure prints `error[E_CODE]: message` on stderr and exits with 1; `forge batch` puts `"code"` in the job's
 JSON line. Script errors carry the file and line. Fix by code:
 | code | meaning |
 |---|---|
 | `E_PARAM` | a constructor got an unknown, missing, wrong-typed, non-finite or out-of-range parameter (the message lists what is allowed) |
+| `E_SCHEMA` | an IR file does not match its schema: the message names the JSON path (`$.structure.floors: must be 1..4, got 9`) |
 | `E_BUDGET` | a resource limit (below): lower `seg`/`count`/`fps`, use fewer copies, or let `tris` reduce a sculpt |
 | `E_GEOMETRY` | geometry that cannot be built right: an `extrude` outline that crosses itself or has no area (collinear or repeated points), a card whose points coincide, ... |
-| `E_CONSTRAINT` | `forge build` only: a hard relation (`rel.*`) failed on the built geometry, so nothing was exported (the message lists each failure with its gap in mm) |
+| `E_CONSTRAINT` | `forge build`: a hard relation (`rel.*`) or constraint (`max_triangles`, `generate_uv`) failed on the built asset, so nothing was exported (the message lists each failure, relations with their gap in mm); a generator: requests that contradict each other |
 | `E_SCRIPT` | the script's own run-time error (nil index, arithmetic on a string, ...) |
 | `E_SYNTAX` | the script does not parse |
 | `E_TIMEOUT` | the script ran over 30 s (an endless loop) |

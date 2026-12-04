@@ -15,6 +15,16 @@ pub struct PartReport {
     pub center: [f32; 3],
 }
 
+/// One requirement the scene states (`constraints{}` / an IR's `constraints`), checked on the built asset.
+#[derive(Serialize)]
+pub struct ConstraintResult {
+    pub name: &'static str,
+    /// a hard one that fails stops `forge build`
+    pub hard: bool,
+    pub ok: bool,
+    pub detail: String,
+}
+
 #[derive(Serialize)]
 pub struct Report {
     pub name: String,
@@ -34,6 +44,9 @@ pub struct Report {
     /// relations the scene declares (rel.contact / rel.supports / rel.connects), checked on the geometry
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub relations: Vec<crate::semantic::RelResult>,
+    /// the scene's stated requirements (triangle budget, UVs, ...) and whether the asset meets them
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub constraints: Vec<ConstraintResult>,
     pub warnings: Vec<String>,
     pub notes: Vec<String>,
     /// "all parts" or the parts without texture coordinates
@@ -196,6 +209,10 @@ pub fn check(b: &Built) -> Report {
     } else {
         format!("missing on {}: {}", no_uv.len(), no_uv.iter().take(8).cloned().collect::<Vec<_>>().join(", "))
     };
+    let constraints = b.constraints.as_ref().map(|c| requirements(c, tris + card_tris, &no_uv)).unwrap_or_default();
+    for c in constraints.iter().filter(|c| !c.ok) {
+        warnings.push(format!("constraint {}{}: {}", c.name, if c.hard { "" } else { " (soft)" }, c.detail));
+    }
     Report {
         name: b.name.clone(),
         size_m: r3(size),
@@ -209,9 +226,46 @@ pub fn check(b: &Built) -> Report {
         ground,
         support: sem.support,
         relations: sem.relations,
+        constraints,
         warnings,
         notes: b.notes.clone(),
         uv,
         part_list,
     }
+}
+
+/// The stated requirements against the built asset. Collision proxies and LODs are made by the game-ready
+/// pack (not yet in forge): asking for them only warns.
+fn requirements(c: &crate::ir::Constraints, tris: usize, no_uv: &[&str]) -> Vec<ConstraintResult> {
+    let mut out = Vec::new();
+    if let Some(max) = c.max_triangles {
+        let ok = tris as u64 <= max;
+        let detail = if ok {
+            format!("{tris} triangles, within {max}")
+        } else {
+            format!("{tris} triangles, over the limit of {max} by {}", tris as u64 - max)
+        };
+        out.push(ConstraintResult { name: "max_triangles", hard: true, ok, detail });
+    }
+    if c.generate_uv {
+        let ok = no_uv.is_empty();
+        let detail = if ok {
+            "every part has texture coordinates".to_string()
+        } else {
+            format!("{} part(s) without texture coordinates: {}", no_uv.len(), no_uv.iter().take(8).cloned().collect::<Vec<_>>().join(", "))
+        };
+        out.push(ConstraintResult { name: "generate_uv", hard: true, ok, detail });
+    }
+    if c.generate_collision {
+        out.push(ConstraintResult { name: "generate_collision", hard: false, ok: false, detail: "forge does not make collision proxies yet".into() });
+    }
+    if c.lod_levels > 1 {
+        out.push(ConstraintResult {
+            name: "lod_levels",
+            hard: false,
+            ok: false,
+            detail: format!("{} levels asked; forge exports LOD0 only so far", c.lod_levels),
+        });
+    }
+    out
 }

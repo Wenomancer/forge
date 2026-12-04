@@ -166,6 +166,8 @@ pub struct Built {
     pub name: String,
     pub parts: Vec<Part>,
     pub relations: Vec<Relation>,
+    /// Requirements the scene states (`constraints{}`), checked by `check`; `build` refuses hard failures
+    pub constraints: Option<crate::ir::Constraints>,
     pub root: ExNode,
     pub mats: Vec<Material>,
     pub textures: Vec<Texture>,
@@ -208,6 +210,9 @@ struct Ctx {
     notes: Vec<String>,
     next_id: usize,
     skins: Vec<PendingSkin>,
+    /// Each node's path as the script wrote it (node id -> path), before names are made unique: relations
+    /// name parts this way (`rel.contact("floor_2/walls", ...)` while that part is exported as `walls_2`).
+    declared: Vec<String>,
 }
 
 /// A skinned sculpt waits until the whole tree (and so its skeleton) is built.
@@ -459,13 +464,17 @@ impl Ctx {
         })
     }
 
-    fn walk(&mut self, node: &Node, parent_world: Mat4, parent_mat: Option<usize>, parent_path: &str) -> Result<ExNode> {
+    fn walk(&mut self, node: &Node, parent_world: Mat4, parent_mat: Option<usize>, parent_path: &str, parent_decl: &str) -> Result<ExNode> {
         let id = self.next_id;
         self.next_id += 1;
         let (t, r, s) = node_trs(node);
         let world = parent_world * Mat4::from_scale_rotation_translation(s, r, t);
         let kind = node.geo.kind();
-        let name = self.unique(node.name.as_deref().unwrap_or(kind));
+        let written = node.name.as_deref().unwrap_or(kind);
+        let decl = if parent_decl.is_empty() { written.to_string() } else { format!("{parent_decl}/{written}") };
+        debug_assert_eq!(self.declared.len(), id);
+        self.declared.push(decl.clone());
+        let name = self.unique(written);
         let path = if parent_path.is_empty() { name.clone() } else { format!("{parent_path}/{name}") };
         let mat = match node.mat {
             Some(m) => Some(self.check_mat(m as usize, &path)?),
@@ -537,7 +546,7 @@ impl Ctx {
         };
         let mut children = Vec::with_capacity(node.children.len());
         for c in &node.children {
-            children.push(self.walk(c, world, mat, &path)?);
+            children.push(self.walk(c, world, mat, &path, &decl)?);
         }
         if (node.bone || node.contact) && !matches!(node.geo, Geo::Group) {
             bail!("{path}: bones and contact markers cannot have geometry");
@@ -589,8 +598,8 @@ pub fn build(desc: &SceneDesc, name: &str) -> Result<Built> {
             double: m.double,
         });
     }
-    let mut ctx = Ctx { parts: Vec::new(), mats, default_mat: None, names: HashMap::new(), notes: Vec::new(), next_id: 0, skins: Vec::new() };
-    let root = ctx.walk(&desc.root, Mat4::IDENTITY, None, "")?;
+    let mut ctx = Ctx { parts: Vec::new(), mats, default_mat: None, names: HashMap::new(), notes: Vec::new(), next_id: 0, skins: Vec::new(), declared: Vec::new() };
+    let root = ctx.walk(&desc.root, Mat4::IDENTITY, None, "", "")?;
     let clips = resolve_clips(&desc.clips, &root)?;
     let mut node_rest = vec![Mat4::IDENTITY; ctx.next_id];
     fn rest_worlds(n: &ExNode, parent: Mat4, out: &mut [Mat4]) {
@@ -605,25 +614,41 @@ pub fn build(desc: &SceneDesc, name: &str) -> Result<Built> {
     for job in skins {
         bind_skin(&mut ctx.parts, &root, &node_rest, job)?;
     }
-    let relations = resolve_relations(&desc.relations, &root, &ctx.parts)?;
-    Ok(Built { name: name.to_string(), parts: ctx.parts, relations, root, mats: ctx.mats, textures, notes: ctx.notes, clips, node_rest })
+    let relations = resolve_relations(&desc.relations, &root, &ctx.parts, &ctx.declared)?;
+    let constraints = match &desc.constraints {
+        Some(v) => Some(crate::ir::constraints(Some(&lua_json(v.clone())), "constraints").map_err(|e| crate::errors::coded(crate::errors::Code::Param, e.to_string()))?),
+        None => None,
+    };
+    Ok(Built { name: name.to_string(), parts: ctx.parts, relations, constraints, root, mats: ctx.mats, textures, notes: ctx.notes, clips, node_rest })
+}
+
+/// Luau has one table type: an empty table arrives as an empty list. Read it as an empty object.
+pub fn lua_json(v: serde_json::Value) -> serde_json::Value {
+    use serde_json::Value;
+    match v {
+        Value::Array(a) if a.is_empty() => Value::Object(serde_json::Map::new()),
+        Value::Array(a) => Value::Array(a.into_iter().map(lua_json).collect()),
+        Value::Object(m) => Value::Object(m.into_iter().map(|(k, v)| (k, lua_json(v))).collect()),
+        x => x,
+    }
 }
 
 /// The parts a relation name stands for: the part with that name or path (or path ending), or every part
 /// in the group with that name or path. A name that could mean two different sets of parts is an error.
-fn resolve_ref(r: &str, root: &ExNode, parts: &[Part]) -> Result<Vec<usize>> {
+fn resolve_ref(r: &str, root: &ExNode, parts: &[Part], declared: &[String]) -> Result<Vec<usize>> {
     use crate::errors::{Code, coded};
-    let hit = |name: &str, path: &str| name == r || path == r || path.ends_with(&format!("/{r}"));
+    let tail = format!("/{r}");
+    let hit = |path: &str| path == r || path.ends_with(&tail);
     let mut nodes = Vec::new();
     flat_nodes(root, &mut nodes);
-    // candidates: (what matched, the parts it stands for)
+    // candidates: (what matched, the parts it stands for). A node matches by its exported name or path, or
+    // by the path the script wrote (names there need not be unique).
     let mut cands: Vec<(String, Vec<usize>)> = Vec::new();
-    for (i, p) in parts.iter().enumerate() {
-        if hit(&p.name, &p.path) {
-            cands.push((p.path.clone(), vec![i]));
+    for n in nodes.iter().filter(|n| n.name == r || hit(&n.path) || declared.get(n.id).is_some_and(|d| hit(d))) {
+        if let Some(i) = n.part {
+            cands.push((n.path.clone(), vec![i]));
+            continue;
         }
-    }
-    for n in nodes.iter().filter(|n| n.part.is_none() && hit(&n.name, &n.path)) {
         let pre = format!("{}/", n.path);
         let inside: Vec<usize> = (0..parts.len()).filter(|&i| parts[i].path.starts_with(&pre)).collect();
         if inside.is_empty() {
@@ -650,7 +675,7 @@ fn resolve_ref(r: &str, root: &ExNode, parts: &[Part]) -> Result<Vec<usize>> {
     }
 }
 
-fn resolve_relations(descs: &[crate::scene::RelDesc], root: &ExNode, parts: &[Part]) -> Result<Vec<Relation>> {
+fn resolve_relations(descs: &[crate::scene::RelDesc], root: &ExNode, parts: &[Part], declared: &[String]) -> Result<Vec<Relation>> {
     let mut out = Vec::new();
     for d in descs {
         let at = d.at.as_ref().map(|a| format!(" ({a})")).unwrap_or_default();
@@ -673,10 +698,10 @@ fn resolve_relations(descs: &[crate::scene::RelDesc], root: &ExNode, parts: &[Pa
             ));
         }
         let ctx = |e: anyhow::Error| crate::errors::coded(crate::errors::Code::Param, format!("{e}{at}"));
-        let part = resolve_ref(&d.part, root, parts).map_err(ctx)?;
+        let part = resolve_ref(&d.part, root, parts, declared).map_err(ctx)?;
         let mut to = Vec::new();
         for t in &d.to {
-            to.push(resolve_ref(t, root, parts).map_err(ctx)?);
+            to.push(resolve_ref(t, root, parts, declared).map_err(ctx)?);
         }
         out.push(Relation { kind, part_ref: d.part.clone(), part, to_ref: d.to.clone(), to, hard: d.hard, at: d.at.clone() });
     }

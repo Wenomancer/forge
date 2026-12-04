@@ -12,6 +12,8 @@ pub enum Code {
     Script,
     /// A constructor got a wrong, unknown, missing or out-of-range parameter
     Param,
+    /// An IR file does not match its schema (the message names the JSON path)
+    Schema,
     /// The scene would need more triangles, segments, copies or frames than the limits allow
     Budget,
     /// The geometry asked for is invalid (an outline that crosses itself, has no area, ...)
@@ -29,10 +31,11 @@ pub enum Code {
 }
 
 impl Code {
-    pub const ALL: [Code; 10] = [
+    pub const ALL: [Code; 11] = [
         Code::Syntax,
         Code::Script,
         Code::Param,
+        Code::Schema,
         Code::Budget,
         Code::Geometry,
         Code::Constraint,
@@ -47,6 +50,7 @@ impl Code {
             Code::Syntax => "E_SYNTAX",
             Code::Script => "E_SCRIPT",
             Code::Param => "E_PARAM",
+            Code::Schema => "E_SCHEMA",
             Code::Budget => "E_BUDGET",
             Code::Geometry => "E_GEOMETRY",
             Code::Constraint => "E_CONSTRAINT",

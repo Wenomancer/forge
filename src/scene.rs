@@ -16,6 +16,9 @@ pub struct SceneDesc {
     /// Relations between parts, checked on the built geometry (`rel.contact`, `rel.supports`, `rel.connects`)
     #[serde(default)]
     pub relations: Vec<RelDesc>,
+    /// Requirements on the result (`constraints{}` or an IR's `constraints`), checked by `ir::constraints`
+    #[serde(default)]
+    pub constraints: Option<serde_json::Value>,
 }
 
 /// A relation the scene declares between parts. `part` and `to` name parts or groups (a name, a path, or

@@ -57,3 +57,10 @@
 - 2026-12-04 — **Temas = kesin yüzey mesafesi 3 mm'nin altında**, kutu sınırı değil. "Havada" = temas grafiğinde en alçak noktaya bağlanmayan parça ya da grup (eskiden yalnız tek parça ve y=0).
 - 2026-12-04 — **Bozuk hard ilişkide `forge build` glb yazmaz** (E_CONSTRAINT); `check`/`look` aynı şeyi uyarı olarak raporlar. İlişki varsayılan olarak hard; `{ hard = false }` yalnız uyarı. Rehberin "yanlış modeli sessizce üretme" kuralı.
 - 2026-12-04 — `bench/baseline-2026-12-04/house.luau` tarihî ölçüt olarak değişmez; 16,7 mm destek boşluğu orada kayıtlı kalır, testler varyantları kendileri üretir.
+- 2026-12-04 — **IR doğrulaması serde `deny_unknown_fields` yerine kendi doğrulayıcımızla:** her hata JSON yolunu, izinli listeyi ve yakın adı ("did you mean") söylüyor; yinelenen anahtar da hata. Aynı doğrulayıcı Luau'daki `building{}` ve `constraints{}`'e açık, sahne ile IR aynı kuralları paylaşıyor.
+- 2026-12-04 — **İlişki adları betiğin yazdığı yolla eşleşir** (`floor_2/walls`), glb'deki benzersiz adla (`walls_2`) da. Üretici adları önceden bilemez; benzersizleştirme bir dışa aktarım ayrıntısı.
+- 2026-12-04 — **Birleşen elemanlar (payanda, balkon desteği) `strut` olarak iki çapa noktasından türetilir**, elle açı + konumla değil. Uç uzatması yüzey normalinden hesaplanıyor, eksik kalma imkânsız.
+- 2026-12-04 — Bina üreticisinde balkon kapı ve pencerelerden önce planlanır; kapı gerekirse yana kayar, desteğe çarpan pencere bölmesi boş kalır. Sığmıyorsa sessizce bozuk ev değil, `E_CONSTRAINT` + öneri.
+- 2026-12-04 — Cephe bölme ve yüzeye yerleştirme şimdilik bina üreticisinin içinde; ikinci bir üretici (çit, taş duvar) ihtiyaç duyunca prelude'a genel operatör olarak çıkarılacak.
+- 2026-12-04 — `generate_collision` ve `lod_levels` adım 3'e kadar uyarı (soft); `max_triangles` ve `generate_uv` hard. Desteklenmeyen istek asla sessizce yok sayılmaz.
+

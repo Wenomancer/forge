@@ -7,6 +7,7 @@ mod check;
 mod decimate;
 mod errors;
 mod gltf;
+mod ir;
 mod limits;
 mod mesh;
 mod motion;
@@ -98,6 +99,8 @@ enum Cmd {
     },
     /// Print the check report only (JSON)
     Check { scene: PathBuf },
+    /// Validate an IR file (.json) and print it normalized: every default filled in, presets resolved
+    Ir { file: PathBuf },
     /// One presentation render
     Render {
         scene: PathBuf,
@@ -254,7 +257,7 @@ enum Cmd {
     },
     /// Print the scene API reference
     Api,
-    /// Write a template scene file
+    /// Write a template: a Luau scene, or for a .json name an IR document (generator "building")
     New { file: PathBuf },
 }
 
@@ -453,6 +456,9 @@ fn batch(scene: &Path, jobs: &Path, cams: &str, size: u32, mode: &str, par: usiz
         }
         list.push(j);
     }
+    if scene.extension().is_some_and(|e| e.eq_ignore_ascii_case("json")) {
+        return Err(errors::coded(errors::Code::Param, "batch varies the params{} knobs of a .luau scene; an IR file has none (write one IR file per variant)"));
+    }
     let cam_list = parse_cams(cams)?;
     let src = std::fs::read_to_string(scene).with_context(|| format!("read {}", scene.display()))?;
     let chunk = scene.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "scene".into());
@@ -517,10 +523,26 @@ fn batch(scene: &Path, jobs: &Path, cams: &str, size: u32, mode: &str, par: usiz
     Ok(())
 }
 
+/// One line per node, indented by depth: "name" for a group, "name: kind, material" for a part.
+fn graph_lines(b: &build::Built, n: &build::ExNode, depth: usize, out: &mut Vec<String>) {
+    let what = match n.part {
+        Some(i) => {
+            let p = &b.parts[i];
+            let mat = p.subs.first().map(|s| b.mats[s.mat].name.as_str()).unwrap_or("-");
+            format!("{}: {}, {}", n.name, p.kind, mat)
+        }
+        None => n.name.clone(),
+    };
+    out.push(format!("{}{}", "  ".repeat(depth), what));
+    for c in &n.children {
+        graph_lines(b, c, depth + 1, out);
+    }
+}
+
 /// `forge build` exports nothing when a hard relation fails: a model that breaks what its scene declares
 /// must not reach a game silently (E_CONSTRAINT). `check` and `look` report the same failures as warnings.
 fn refuse_broken(r: &check::Report) -> Result<()> {
-    let bad: Vec<String> = r
+    let rels: Vec<String> = r
         .relations
         .iter()
         .filter(|x| x.hard && !x.ok)
@@ -529,16 +551,23 @@ fn refuse_broken(r: &check::Report) -> Result<()> {
             format!("  {} '{}' -> {}{}: {}", x.kind, x.part, x.to.join(", "), at, x.problem)
         })
         .collect();
-    if bad.is_empty() {
+    let reqs: Vec<String> = r.constraints.iter().filter(|c| c.hard && !c.ok).map(|c| format!("  constraint {}: {}", c.name, c.detail)).collect();
+    if rels.is_empty() && reqs.is_empty() {
         return Ok(());
+    }
+    let mut what = Vec::new();
+    let mut hint = Vec::new();
+    if !rels.is_empty() {
+        what.push(format!("{} hard relation(s)", rels.len()));
+        hint.push("fix the geometry, or give the relation { hard = false } to only warn");
+    }
+    if !reqs.is_empty() {
+        what.push(format!("{} constraint(s)", reqs.len()));
+        hint.push("simplify the model or change the constraint");
     }
     Err(errors::coded(
         errors::Code::Constraint,
-        format!(
-            "{} hard relation(s) failed, nothing exported:\n{}\n(fix the geometry, or give the relation {{ hard = false }} to only warn)",
-            bad.len(),
-            bad.join("\n")
-        ),
+        format!("{} failed, nothing exported:\n{}\n({})", what.join(" and "), [rels, reqs].concat().join("\n"), hint.join("; ")),
     ))
 }
 
@@ -568,8 +597,23 @@ fn run() -> Result<()> {
             if file.exists() {
                 bail!("{} already exists", file.display());
             }
-            std::fs::write(&file, include_str!("template.luau"))?;
+            // a .json file starts as an IR document (the guide's house), anything else as a Luau scene
+            let ir = file.extension().is_some_and(|e| e.eq_ignore_ascii_case("json"));
+            std::fs::write(&file, if ir { include_str!("template_building.json") } else { include_str!("template.luau") })?;
             println!("{}", json!({"ok": true, "created": file}));
+        }
+        Cmd::Ir { file } => {
+            let src = std::fs::read_to_string(&file).map_err(|e| errors::coded(errors::Code::Io, format!("cannot read {}: {e}", file.display())))?;
+            let name = file.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+            let doc = ir::parse(&src, &name)?;
+            // the generator's expansion: every node (part: kind, material) and the relations it declares
+            let desc = script::run_ir(&doc, &name)?;
+            limits::check_scene(&desc)?;
+            let b = build::build(&desc, &doc.asset).map_err(|e| errors::or_code(e, errors::Code::Geometry))?;
+            let mut graph = Vec::new();
+            graph_lines(&b, &b.root, 0, &mut graph);
+            let rels: Vec<String> = b.relations.iter().map(|r| format!("{} {} -> {}", r.kind.as_str(), r.part_ref, r.to_ref.join(", "))).collect();
+            println!("{}", serde_json::to_string_pretty(&json!({ "ir": doc, "parts": b.parts.len(), "graph": graph, "relations": rels }))?);
         }
         Cmd::Check { scene } => {
             let l = load(&scene)?;

@@ -8,6 +8,11 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 const PRELUDE: &str = include_str!("prelude.luau");
+/// Generators: built on the prelude's constructors, callable from scenes and from IR files
+const GEN_BUILDING: &str = include_str!("gen_building.luau");
+/// What an IR file runs: its sections go to the generator as data (`__IR`), never as code.
+const IR_MAIN: &str = "constraints(__IR.constraints)\n\
+return building{ name = __IR.asset, seed = __IR.seed, structure = __IR.structure, parts = __IR.parts, materials = __IR.materials }\n";
 const TIMEOUT: Duration = Duration::from_secs(30);
 
 /// The script memory limit; FORGE_SCRIPT_MEMORY_MB lowers it, for tests.
@@ -23,10 +28,43 @@ fn timeout() -> Duration {
 
 pub type Overrides = serde_json::Map<String, serde_json::Value>;
 
+/// A `.luau` scene, or a `.json` IR document (compiled by its generator).
 pub fn run_file(path: &Path, over: &Overrides) -> Result<SceneDesc> {
     let src = std::fs::read_to_string(path).map_err(|e| coded(Code::Io, format!("cannot read {}: {e}", path.display())))?;
     let chunk = path.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "scene".into());
+    if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("json")) {
+        if !over.is_empty() {
+            return Err(coded(Code::Param, "--param sets knobs of .luau scenes; an IR file states its values itself"));
+        }
+        return run_ir(&crate::ir::parse(&src, &chunk)?, &chunk);
+    }
     run_source_with(&src, &chunk, over)
+}
+
+/// Compile a validated IR document with its generator.
+pub fn run_ir(ir: &crate::ir::Ir, chunk: &str) -> Result<SceneDesc> {
+    let lua = prepare(&Overrides::new())?;
+    let v = lua.to_value(ir).map_err(lua_err)?;
+    lua.globals().set("__IR", v).map_err(lua_err)?;
+    lua.sandbox(true).map_err(lua_err)?;
+    let run = || -> mlua::Result<Value> {
+        let ret: Value = lua.load(IR_MAIN).set_name(format!("@{chunk}")).eval()?;
+        let fin: Function = lua.globals().get("__finalize")?;
+        fin.call(ret)
+    };
+    // positions in IR_MAIN mean nothing to the reader of the IR file: drop them
+    let desc_v = run().map_err(|e| {
+        let e = lua_err(e);
+        let code = crate::errors::code_of(&e).unwrap_or(Code::Script);
+        let msg = e.to_string();
+        let pre = format!("{chunk}:");
+        let msg = match msg.strip_prefix(&pre).and_then(|r| r.split_once(": ")) {
+            Some((line, rest)) if line.chars().all(|c| c.is_ascii_digit()) => format!("{chunk}: {rest}"),
+            _ => msg,
+        };
+        coded(code, msg)
+    })?;
+    lua.from_value(desc_v).map_err(|e| coded(Code::Param, format!("scene data error: {e}")))
 }
 
 #[cfg_attr(not(test), allow(dead_code))]
@@ -36,6 +74,49 @@ pub fn run_source(src: &str, chunk_name: &str) -> Result<SceneDesc> {
 
 /// `over` sets values for knobs the script declares with `params{}` (read by the prelude at load).
 pub fn run_source_with(src: &str, chunk_name: &str, over: &Overrides) -> Result<SceneDesc> {
+    let lua = prepare(over)?;
+    lua.sandbox(true).map_err(lua_err)?;
+    let ret: Value = lua.load(src).set_name(format!("@{chunk_name}")).eval().map_err(lua_err)?;
+    let fin: Function = lua.globals().get("__finalize").map_err(lua_err)?;
+    let desc_v: Value = fin.call(ret).map_err(lua_err)?;
+    let desc: SceneDesc = lua.from_value(desc_v).map_err(|e| coded(Code::Param, format!("scene data error: {e}")))?;
+    Ok(desc)
+}
+
+/// Validators the prelude and generators call: the IR's own checks, so scenes and IR files agree.
+/// Each returns the normalized table, or nil and the message.
+fn ir_checks(lua: &Lua) -> mlua::Result<()> {
+    use crate::build::lua_json;
+    let building = lua.create_function(move |lua, t: Value| {
+        let v = lua_json(lua.from_value::<serde_json::Value>(t)?);
+        let Some(m) = v.as_object() else {
+            return Ok((Value::Nil, lua.to_value("expected a table")?));
+        };
+        match crate::ir::building_sections(m, "") {
+            Ok((s, p, mats)) => {
+                let out = lua.create_table()?;
+                out.set("structure", lua.to_value(&s)?)?;
+                out.set("parts", lua.to_value(&p)?)?;
+                out.set("materials", lua.to_value(&mats)?)?;
+                Ok((Value::Table(out), Value::Nil))
+            }
+            Err(e) => Ok((Value::Nil, lua.to_value(&e.to_string())?)),
+        }
+    })?;
+    let constraints = lua.create_function(move |lua, t: Value| {
+        let v = lua_json(lua.from_value::<serde_json::Value>(t)?);
+        match crate::ir::constraints(Some(&v), "constraints") {
+            Ok(c) => Ok((lua.to_value(&c)?, Value::Nil)),
+            Err(e) => Ok((Value::Nil, lua.to_value(&e.to_string())?)),
+        }
+    })?;
+    lua.globals().set("__ir_building", building)?;
+    lua.globals().set("__ir_constraints", constraints)?;
+    Ok(())
+}
+
+/// A Luau state with the limits, the prelude and the generators loaded (not yet sandboxed).
+fn prepare(over: &Overrides) -> Result<Lua> {
     let lua = Lua::new();
     lua.set_memory_limit(script_memory()).map_err(lua_err)?;
     let start = Instant::now();
@@ -82,13 +163,10 @@ pub fn run_source_with(src: &str, chunk_name: &str, over: &Overrides) -> Result<
         }
         lua.globals().set("__LIMITS", l).map_err(lua_err)?;
     }
+    ir_checks(&lua).map_err(lua_err)?;
     lua.load(PRELUDE).set_name("=forge-prelude").exec().map_err(lua_err)?;
-    lua.sandbox(true).map_err(lua_err)?;
-    let ret: Value = lua.load(src).set_name(format!("@{chunk_name}")).eval().map_err(lua_err)?;
-    let fin: Function = lua.globals().get("__finalize").map_err(lua_err)?;
-    let desc_v: Value = fin.call(ret).map_err(lua_err)?;
-    let desc: SceneDesc = lua.from_value(desc_v).map_err(|e| coded(Code::Param, format!("scene data error: {e}")))?;
-    Ok(desc)
+    lua.load(GEN_BUILDING).set_name("=forge-gen-building").exec().map_err(lua_err)?;
+    Ok(lua)
 }
 
 /// The kind of a Luau error from its variant (syntax, out of memory), looking through wrappers.

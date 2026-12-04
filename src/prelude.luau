@@ -2070,6 +2070,103 @@ function params(decl)
 	})
 end
 
+-- ------------------------------------------------------------ requirements on the result
+-- constraints{ max_triangles = 5000, generate_uv = true, generate_collision = true, lod_levels = 3 }
+-- The same section as an IR file's `constraints` (same checks). Hard ones stop `forge build`.
+local CONSTRAINTS = nil
+
+function constraints(p)
+	if CONSTRAINTS ~= nil then
+		error("[E_PARAM] constraints: given twice; state every requirement in one constraints{}", 2)
+	end
+	if p == nil then
+		p = {}
+	end
+	if type(p) ~= "table" or is_node(p) then
+		error("[E_PARAM] constraints: expected a table, e.g. constraints{ max_triangles = 5000 }", 2)
+	end
+	local res, msg = __ir_constraints(p)
+	if res == nil then
+		error("[E_PARAM] constraints: " .. tostring(msg), 2)
+	end
+	CONSTRAINTS = res
+end
+
+-- ------------------------------------------------------------ strut: a beam between two anchor points
+-- strut{ a = {x,y,z}, b = {x,y,z}, size = { w, h } (or one number), na = n, nb = n, face = d, ... }
+-- A box from a to b. With na / nb (the outward normals of the surfaces at a and b) each end is pushed
+-- just far enough into its surface that the whole end face lies behind it: the joint is flush and can
+-- never fall short (a brace placed by hand once stopped 16.7 mm short of its wall). `face`: the
+-- direction the thickness h is measured along (a facade's normal), for beams lying in that facade.
+local function vunit(a, what)
+	local l = vlen(a)
+	if l < 1e-9 then
+		fail("'" .. what .. "' must not be zero")
+	end
+	return vmul(a, 1 / l)
+end
+
+-- where forge's `align` (the shortest turn of +Y onto u) takes v
+local function arc_apply(u, v)
+	local c = u[2]
+	if c > 1 - 1e-7 then
+		return { v[1], v[2], v[3] }
+	end
+	if c < -1 + 1e-7 then
+		return { -v[1], -v[2], v[3] }
+	end
+	local k = { u[3], 0, -u[1] }
+	local kv = vcross(k, v)
+	local s = vdot(k, v) / (1 + c)
+	return { v[1] * c + kv[1] + k[1] * s, v[2] * c + kv[2] + k[2] * s, v[3] * c + kv[3] + k[3] * s }
+end
+
+strut = ctor("strut", { a = true, b = true, size = true, na = true, nb = true, face = true }, function(p)
+	local at, d, len = endpoints(p)
+	if not at then
+		fail("a strut needs both ends: a = {x, y, z}, b = {x, y, z}")
+	end
+	local a = v3(p.a, nil, "a")
+	local u = vmul(d, 1 / len)
+	local w, h
+	if type(p.size) == "number" or p.size == nil then
+		w = num(p.size, 0.1, "size", 1e-4)
+		h = w
+	else
+		if type(p.size) ~= "table" or #p.size ~= 2 then
+			fail("'size' must be a number or { width, thickness }")
+		end
+		w = num(p.size[1], nil, "size[1]", 1e-4)
+		h = num(p.size[2], nil, "size[2]", 1e-4)
+	end
+	local X, Z = arc_apply(u, { 1, 0, 0 }), arc_apply(u, { 0, 0, 1 })
+	local sx, sz = w, h
+	if p.face ~= nil then
+		local f = vunit(v3(p.face, nil, "face"), "face")
+		local fx, fz = math.abs(vdot(X, f)), math.abs(vdot(Z, f))
+		if math.max(fx, fz) < 0.996 then
+			fail("'face' must be across the strut (the strut has to lie in the plane 'face' is normal to)")
+		end
+		if fx > fz then
+			sx, sz = h, w
+		end
+	end
+	local function reach(n, dir, which)
+		local c = vdot(dir, n)
+		if c < 0.05 then
+			fail("at '" .. which .. "' the strut runs " .. (c < 0 and "into its surface" or "almost along its surface")
+				.. " (check that 'n" .. which .. "' is the outward normal there)")
+		end
+		return (sx / 2 * math.abs(vdot(X, n)) + sz / 2 * math.abs(vdot(Z, n))) / c
+	end
+	local ea = p.na ~= nil and reach(vunit(v3(p.na, nil, "na"), "na"), u, "a") or 0
+	local eb = p.nb ~= nil and reach(vunit(v3(p.nb, nil, "nb"), "nb"), vmul(u, -1), "b") or 0
+	local n = make_node(p, { kind = "box", size = { sx, len + ea + eb, sz }, bevel = 0, bseg = 1 })
+	n.t.pos = vadd(at, vmul(u, (eb - ea) / 2))
+	n.t.align = u
+	return n
+end)
+
 -- ------------------------------------------------------------ relations (checked on the built geometry)
 -- rel.contact(a, b): a and b touch. rel.supports(a, b): a touches b and reaches lower (b rests on a).
 -- rel.connects(member, a, b): each end of the member (strut, beam, leg, bracket) touches a or b.
@@ -2152,5 +2249,5 @@ function __finalize(ret)
 	else
 		error("[E_PARAM] the scene script returned a " .. type(ret) .. "; return a node", 0)
 	end
-	return { root = root, materials = MATS, clips = CLIPS, params = PARAM_DECL, relations = RELS }
+	return { root = root, materials = MATS, clips = CLIPS, params = PARAM_DECL, relations = RELS, constraints = CONSTRAINTS }
 end

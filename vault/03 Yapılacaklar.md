@@ -2,10 +2,10 @@
 
 ## Rehber (2026-12-04): sıradaki adımlar, sahibin onayıyla
 - [x] **1. Kaynak bütçesi + hata kodları + geçersiz girdi testleri** (2026-12-04): `seg = 100000` 10 ms / 13 MB'ta E_BUDGET; 40/40 test; 5 örnek + ev glb ve rapor byte düzeyinde aynı
-- [ ] 2. Sürümlü JSON IR v1 + ilk bina üreticisi (rehberin ev YAML'ı) + ilişki kontrolleri
+- [x] 2. Sürümlü JSON IR v1 + ilk bina üreticisi (rehberin ev YAML'ı) + ilişki kontrolleri (2026-12-04)
   - [x] 2.1 İlişki kontrolleri (2026-12-04): `rel.contact / rel.supports / rel.connects`, kesin yüzey mesafesi (sınır 3 mm), temas grafiğiyle "havada" tespiti, hard ilişki bozuksa `build` glb çıkarmaz (E_CONSTRAINT). Kabul: ters çevrilen destek yakalanır (dış uç 573 mm), oturtulan geçer; orijinal evde 16,7 mm boşluk bulundu (`tests/relations.rs`).
-  - [ ] 2.2 IR v1: tipli serde, `deny_unknown_fields`, hata JSON yolunu söyler; `.json` sahne olarak look/build/check'e girer; `forge ir` açılmış parça grafiğini basar; desteklenmeyen kısıt (collision, LOD) uyarı olarak raporlanır, sessizce yok sayılmaz.
-  - [ ] 2.3 Bina üreticisi: cephe bölme, tekrar, iki çapa noktası arasına `strut`, yüzeye yerleştirme; rehberdeki ev IR'ından üretilir, ilişkileri kendisi bildirir ve geçer. Kabul: destek yönü/konumu çapalardan türediği için 16,7 mm türü hata oluşamaz; el yapımı baseline ile karşılaştırma.
+  - [x] 2.2 IR v1 (2026-12-04): `src/ir.rs` şema + doğrulayıcı; bilinmeyen alan, yinelenen anahtar, yanlış tip, aralık dışı → E_SCHEMA + JSON yolu + "did you mean"; `.json` sahne gibi look/build/check/render'a giriyor; `forge ir` normalleştirilmiş IR + açılmış düğüm ağacı + ilişkiler; collision/LOD istenirse uyarı (soft), `max_triangles`/`generate_uv` hard.
+  - [x] 2.3 Bina üreticisi (2026-12-04): `src/gen_building.luau` (`building{}`), prelude'da `strut{}` ve `constraints{}`. Rehberin ev IR'ı: 127 parça, 1.520 üçgen, 23/23 ilişki, destek uçları 0 mm. 8 uç şekilde (3×3 kulübe … 20×20, 4 kat) bütün ilişkiler geçiyor; tarama dar evde gerçek bir üretici hatası yakaladı (destek duvar dışına düşüyordu, düzeltildi). Görseller: `2026-12-04 IR ev ve el yapımı ev.png`, `2026-12-04 bina üreticisi 8 şekil.png`.
 - [ ] 3. Oyuna hazır paket: malzemeye göre birleştirme (ev 100 → 6 draw call), LOD0/1/2, collision proxy, paket dosyası (IR, thumbnail, metadata, lisans)
 - [ ] Hareket kontrolü hızı: `motion::depth_into` kaba kuvvet (sandık 14 sn) → BVH
 - [ ] Unity import testi için test projesini yeniden kur (`tools/unity/ForgeGlbTest.cs`), RAM'e dikkat ederek
