@@ -5,7 +5,7 @@
 > **Asset işi artık Blender kitiyle:** `~/desktop_local/blender-kit` (Blender arayüzsüz; `kit.py build | check | look | seethrough | selftest`). forge'un destek kuralı ve ışık geçirme ölçümü oraya taşındı, yanına açık kenar (kaynaklamadan sonra), zemin, bütçe ve ölçü kontrolleri eklendi.
 > forge'da hiçbir şey silinmedi: derleniyor, 73 test geçiyor. **Yeniden açma tetikleyicileri:** (1) bir oyun çok sayıda varlığı LOD + collision ile hızlıca isterse, pack fikirlerini (kapalı yüz, kart, %75 kuralı) Blender çıktısına taşı; (2) binlerce hızlı render isteyen bir deney (ters modelleme) gelirse forge'un render'ı; (3) kör testte insanlar forge'a özgü bir üstünlük gösterirse.
 > **Ders:** önce bedava ana akım aracı aynı işte ölç, sonra motor yaz.
-> **Public:** denetim yapıldı (geçmişte anahtar, şifre, token yok; dosyalarda ev yolu ya da başka proje adı yok; 57 commit'in yazar e-postası sahibin gmail'i). Öneri: eski repo'yu açmak yerine temiz anlık görüntüyle yeni public repo. Sahibin onayını bekliyor.
+> **Public:** denetim yapıldı (geçmişte anahtar, şifre, token yok; dosyalarda ev yolu ya da başka proje adı yok; 57 commit'in yazar e-postası sahibin gmail'i). Sahip mailin görünmesini sorun etmedi: repo 2026-12-04'te olduğu gibi (geçmiş + vault) **public** yapıldı, MIT lisansı eklendi (c00678d). https://github.com/Wenomancer/forge, LinkedIn gönderisinin ilk yorumunda verilecek.
 
 Yalnızca terminalden, AI (Claude Code) ile sürülen kendi 3D motorumuz. Blender yok, el ile düzenleme yok:
 sahne bir `.luau` betiği, motor onu modele, glb'ye, görüntüye ve videoya çevirir.
