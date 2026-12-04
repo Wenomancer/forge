@@ -6,6 +6,7 @@
 
 use crate::build::{Built, ExNode};
 use glam::{Mat4, Vec3};
+use rayon::prelude::*;
 use serde::Serialize;
 
 #[derive(Serialize, Debug)]
@@ -517,44 +518,55 @@ pub fn check_clip(b: &Built, ci: usize) -> MotionReport {
         }
     }
 
-    // 2. sinking in: per pair, worst depth over the clip compared with the rest pose
-    let mut worst: Vec<(f32, f32, usize, usize)> = Vec::new(); // (extra depth, time, mover, other)
-    let mut hang: Vec<Option<f32>> = vec![None; n];
-    for (pose, &t) in poses.iter().zip(&times) {
-        let w: Vec<Option<World>> = (0..n).map(|i| if moving[i] { world_of(b, i, &geos[i], pose) } else { None }).collect();
-        let get = |i: usize| if moving[i] { w[i].as_ref() } else { rest_w[i].as_ref() };
-        for a in (0..n).filter(|&i| moving[i]) {
-            for o in 0..n {
-                if o == a || (moving[o] && o < a) {
-                    continue;
-                }
-                // moving parts that move together (same transform) are not checked against each other
-                if moving[o] && b.parts[a].skin.is_none() && b.parts[o].skin.is_none() && !differs(&pose[a], &pose[o]) && !differs(&rest[a], &rest[o]) {
-                    continue;
-                }
-                let (Some(wa), Some(wo)) = (get(a), get(o)) else { continue };
-                let d = pen(wa, wo);
-                if d <= TOL {
-                    continue;
-                }
-                let d0 = match (rest_w[a].as_ref(), rest_w[o].as_ref()) {
-                    (Some(ra), Some(ro)) => pen(ra, ro),
-                    _ => 0.0,
-                };
-                let extra = d - d0;
-                if extra > TOL {
-                    match worst.iter_mut().find(|x| x.2 == a && x.3 == o) {
-                        Some(x) if x.0 < extra => *x = (extra, t, a, o),
-                        Some(_) => {}
-                        None => worst.push((extra, t, a, o)),
+    // 2. sinking in: per pair, worst depth over the clip compared with the rest pose; 3. hanging: parts that
+    // float in a pose but not at rest. The poses are measured in parallel and merged in time order, so the
+    // report is the same as one pose after another; a pair's rest depth is measured once.
+    let per_pose: Vec<(Vec<(usize, usize, f32)>, Vec<bool>)> = poses
+        .par_iter()
+        .map(|pose| {
+            let w: Vec<Option<World>> = (0..n).map(|i| if moving[i] { world_of(b, i, &geos[i], pose) } else { None }).collect();
+            let get = |i: usize| if moving[i] { w[i].as_ref() } else { rest_w[i].as_ref() };
+            let mut deep = Vec::new();
+            for a in (0..n).filter(|&i| moving[i]) {
+                for o in 0..n {
+                    if o == a || (moving[o] && o < a) {
+                        continue;
+                    }
+                    // moving parts that move together (same transform) are not checked against each other
+                    if moving[o] && b.parts[a].skin.is_none() && b.parts[o].skin.is_none() && !differs(&pose[a], &pose[o]) && !differs(&rest[a], &rest[o]) {
+                        continue;
+                    }
+                    let (Some(wa), Some(wo)) = (get(a), get(o)) else { continue };
+                    let d = pen(wa, wo);
+                    if d > TOL {
+                        deep.push((a, o, d));
                     }
                 }
             }
+            let boxes: Vec<Option<(Vec3, Vec3)>> = (0..n).map(|i| get(i).map(|w| w.bbox)).collect();
+            (deep, floating(&boxes, ground))
+        })
+        .collect();
+    let mut worst: Vec<(f32, f32, usize, usize)> = Vec::new(); // (extra depth, time, mover, other)
+    let mut hang: Vec<Option<f32>> = vec![None; n];
+    let mut rest_depth: std::collections::HashMap<(usize, usize), f32> = std::collections::HashMap::new();
+    for ((deep, float), &t) in per_pose.iter().zip(&times) {
+        for &(a, o, d) in deep {
+            let d0 = *rest_depth.entry((a, o)).or_insert_with(|| match (rest_w[a].as_ref(), rest_w[o].as_ref()) {
+                (Some(ra), Some(ro)) => pen(ra, ro),
+                _ => 0.0,
+            });
+            let extra = d - d0;
+            if extra > TOL {
+                match worst.iter_mut().find(|x| x.2 == a && x.3 == o) {
+                    Some(x) if x.0 < extra => *x = (extra, t, a, o),
+                    Some(_) => {}
+                    None => worst.push((extra, t, a, o)),
+                }
+            }
         }
-        // 3. hanging: parts that float in this pose but not at rest
-        let boxes: Vec<Option<(Vec3, Vec3)>> = (0..n).map(|i| get(i).map(|w| w.bbox)).collect();
-        for (i, f) in floating(&boxes, ground).into_iter().enumerate() {
-            if f && !rest_floating[i] && hang[i].is_none() {
+        for (i, f) in float.iter().enumerate() {
+            if *f && !rest_floating[i] && hang[i].is_none() {
                 hang[i] = Some(t);
             }
         }

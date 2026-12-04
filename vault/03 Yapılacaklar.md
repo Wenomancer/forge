@@ -11,7 +11,7 @@
   - [ ] LOD2'de ahşap iskelet düşüyor (siluet 0,988 ama renk farkı 0,095): sahibin gözü karar versin; gerekirse iskelet tek parça "yüzey deseni"ne indirgenir
   - [ ] Animasyonlu varlıkta collision dinlenme pozunda; hareketli parçanın parçası animasyonu izlemiyor (sandık kapağı açılınca collision kapalı kalır)
   - [ ] Kalınlık ölçüsü kıvrık tüplerde fazla çıkıyor (yerel kutu); gerekirse `query::Solid::long_axis` ile yönlü kutu
-- [ ] Hareket kontrolü hızı: `motion::depth_into` kaba kuvvet (sandık 14 sn) → BVH
+- [x] Hareket kontrolü hızı (2026-12-04 gece): sandık `forge check` 13,5 → 2,2 sn, aslan 2,5 sn, rapor byte düzeyinde aynı. BVH gerekmedi: zamanın %70'i sarım sayısında (BVH onu hızlandırmaz), pozlar paralel ölçülüyor ve bir çiftin dinlenme derinliği bir kez hesaplanıyor (tek çekirdekte de 8,4 sn). Bir gün gerekirse: hızlı sarım sayısı (Barill 2018).
 - [ ] Unity import testi için test projesini yeniden kur (`tools/unity/ForgeGlbTest.cs`), RAM'e dikkat ederek
 - [ ] Sabit benchmark seti (rehber §7): orta çağ evi, sandalye, masa, varil, sandık, çam, çit, taş duvar
 
