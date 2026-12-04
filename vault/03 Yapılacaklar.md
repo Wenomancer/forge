@@ -13,7 +13,13 @@
   - [ ] Kalınlık ölçüsü kıvrık tüplerde fazla çıkıyor (yerel kutu); gerekirse `query::Solid::long_axis` ile yönlü kutu
 - [x] Hareket kontrolü hızı (2026-12-04 gece): sandık `forge check` 13,5 → 2,2 sn, aslan 2,5 sn, rapor byte düzeyinde aynı. BVH gerekmedi: zamanın %70'i sarım sayısında (BVH onu hızlandırmaz), pozlar paralel ölçülüyor ve bir çiftin dinlenme derinliği bir kez hesaplanıyor (tek çekirdekte de 8,4 sn). Bir gün gerekirse: hızlı sarım sayısı (Barill 2018).
 - [ ] Unity import testi için test projesini yeniden kur (`tools/unity/ForgeGlbTest.cs`), RAM'e dikkat ederek
-- [ ] Sabit benchmark seti (rehber §7): orta çağ evi, sandalye, masa, varil, sandık, çam, çit, taş duvar
+- [x] Sabit benchmark seti (rehber §7, 2026-12-04 gece): `bench/set-v1` (8 istek, seed, bütçe, ölçü aralığı) + `tools/bench.py` (bekçi altında `forge pack`, Khronos, metrikler, json/md/png). Sonuç: dışa aktarım 8/8, kontrol 8/8, bütçe 8/8, ölçek 8/8, LOD hedefi 1/8, ~3 sn, 145 MB, 0 $. Set collision kusurlarını yakaladı, düzeltildi (`collide = false`, ince parça grupları, birleştirme). Görseller: `2026-12-04 benchmark seti v1.png`, `2026-12-04 benchmark collision.png`.
+  - [ ] Küçük, zaten düşük poligonlu varlıklarda LOD hedefleri tutmuyor (7/8): hedefler üçgen sayısına göre mi ayarlansın (ör. 1.000 altında tek ya da iki seviye), yoksa çit ve çam için impostor (düz kart) mı? Sahibin kararı
+  - [ ] Benchmark'ın AI adımı: aynı 8 isteğe cevabı Claude yazsın, düzeltme sayısı ve süre ölçülsün (şu an cevaplar elle, `fix_count` ölçülmedi)
+  - [ ] İnsan tercihi ve Blender MCP karşılaştırması: sahip varken (Blender MCP sahibin canlı Blender'ını sürüyor)
+  - [ ] Bitki malzeme ön ayarları (`needles`, `leaves`, `bark`): çamın yeşilleri elle yazıldı
+  - [ ] Unity için collision: `-convcolonly` düğümlerinden convex MeshCollider kuran küçük editör betiği
+  - [ ] İnce grup hull'u altındaki boşluğu da dolduruyor (masa bir blok, sandalye tek kama). Oyun propu için olağan; gerekirse grup içinde de sığ boşluk kuralı
 
 > Aşağıdaki aslan/ML maddeleri rehberin ilk kapsamı dışında: sahip yeniden açana kadar beklemede.
 

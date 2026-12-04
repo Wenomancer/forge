@@ -14,7 +14,7 @@ Akış: `.luau` → (mlua/Luau, sandbox, 30 sn / 1 GB sınır, parametre üst s�
 | `src/errors.rs` | Hata kodları (`error[E_CODE]`): E_PARAM, E_SCHEMA, E_BUDGET, E_GEOMETRY, E_CONSTRAINT, E_SCRIPT, E_SYNTAX, E_TIMEOUT, E_MEMORY, E_IO, E_OTHER; prelude `[E_X]` etiketini ayıklama |
 | `src/limits.rs` | Kaynak sınırları (tek kaynak, prelude'a `__LIMITS` olarak geçer) + üçgen tahmini (gerçek sayının altına düşmediği testli) |
 | `src/scene.rs` | Veri tipleri (Node, Geo, SdfDesc, MatDesc) |
-| `src/prims.rs` | Kutu (pahlı), silindir/koni, küre, kapsül, torus, lathe, extrude (pah + ear clipping), tube (Catmull-Rom), plane |
+| `src/prims.rs` | Kutu (yuvarlak kenar `rbox`, tek 45° pah `cbox`), silindir/koni, küre, kapsül, torus, lathe, extrude (pah + ear clipping), tube (Catmull-Rom), plane |
 | `src/sdf.rs` | Heykel: SDF parçaları (smooth union/sub/inter, ayna), surface nets, yüzeye izdüşüm, kaynak (weld), malzeme sınırı bölme |
 | `src/decimate.rs` | QEM üçgen azaltma (link koşulu, ters dönme kontrolü, malzeme sınırı korunur) |
 | `src/build.rs` | Hiyerarşi, pivot, flat, malzeme kalıtımı |
@@ -22,7 +22,8 @@ Akış: `.luau` → (mlua/Luau, sandbox, 30 sn / 1 GB sınır, parametre üst s�
 | `src/query.rs` | Dünya uzayı üçgen ağı sorguları: BVH, kesin segment/üçgen/katı mesafesi, sarım sayısıyla içerme, uzun eksen |
 | `src/semantic.rs` | Temas grafiği (3 mm), zemine bağlanmayan parça/grup, `rel.contact/supports/connects` ölçümü (mm) |
 | `src/gltf.rs` | glb yazıcı (TRS hiyerarşi, parça başına mesh, malzeme başına primitive, emissive strength) |
-| `src/pack.rs` | `forge pack`: malzemeye göre birleştirme (animasyonluda çapa başına), LOD'lar (yeniden üretim `build::tris_scale` + ince ayrıntı sınıfı atma + siluet kapısı), collision (dışbükey parça / hull / dolulukla bölme), thumbnail, önizleme, asset.json, lisans |
+| `src/pack.rs` | `forge pack`: malzemeye göre birleştirme (animasyonluda çapa başına), LOD'lar (yeniden üretim `build::tris_scale` + ince ayrıntı sınıfı atma + siluet kapısı), collision (dışbükey parça / hull / dolulukla bölme; kalına yaslanan ince parça yok, ince gruplara tek hull, sığ boşluklu komşuları birleştirme, `collide = false`), thumbnail, önizleme, asset.json, lisans |
+| `bench/set-v1/` + `tools/bench.py` | Sabit benchmark seti (rehber §7: 8 istek, seed, bütçe, ölçü aralığı) ve koşucusu: bekçi altında `forge pack`, Khronos, metrikler → `bench/results/<tarih>-set-v1.{json,md,png}` |
 | `tools/godot_check.sh` + `tools/godot/check_pack.gd` | Gerçek motor testi: paketi geçici Godot 4 projesine aktarıp `asset.json` ile karşılaştırır |
 | `src/render.rs` + `shader.wgsl` | Headless wgpu: GGX PBR, gölge haritası (PCF), stüdyo ortamı, ACES, ızgara zemin, MSAA, lit/clay/normals, tel kafes |
 | `src/sheet.rs` | Kontak sayfası + gömülü 5x7 yazı tipi |
@@ -30,4 +31,4 @@ Akış: `.luau` → (mlua/Luau, sandbox, 30 sn / 1 GB sınır, parametre üst s�
 
 Kurallar: metre, Y yukarı, ön yüz +Z, zemin y=0; rot derece, X→Y→Z sırası.
 
-Testler: `cargo test --release` = birim testleri + `tests/invalid_input.rs` + `tests/relations.rs` + `tests/building.rs` (IR + üretici, 8 şekillik tarama) + `tests/pack.rs` (oyun paketi) (ortak yardımcı `tests/common`; her forge çalıştırması kendi bellek/süre bekçisiyle; gerileme makineyi kilitleyemez).
+Testler: `cargo test --release` = birim testleri + `tests/invalid_input.rs` + `tests/relations.rs` + `tests/building.rs` (IR + üretici, 8 şekillik tarama) + `tests/pack.rs` (oyun paketi, collision kuralları) (ortak yardımcı `tests/common`; her forge çalıştırması kendi bellek/süre bekçisiyle; gerileme makineyi kilitleyemez).

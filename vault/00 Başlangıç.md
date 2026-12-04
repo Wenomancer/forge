@@ -1,19 +1,17 @@
 # forge — Başlangıç
 
-> [!summary] Sahip için 1 dakikalık özet (2026-12-03 sabah)
-> **forge şimdi ne yapıyor:** `.luau` betiğinden 3D model (parçalar + heykel: yumuşak birleşme, gürültü/tutam, yumuşak boya, oyun için üçgen azaltma, UV) → glb (doğrulayıcı temiz), render, turntable, otomatik kontrol raporu. İskelet + skinning, dört ayaklı yürüyüş üretici (3B IK, gövde, kürek, kafa, zincir kuyruk). Hareket kontrolü ayak kaymasını, gömülmeyi, bacak kesişmesini ve kötü salınımı yakalıyor; glb ayrıca bağımsız bir betikle oynatılıp ölçülüyor. 2D: 8 yönlü sprite sheet + JSON atlas, piksel-art modu.
+> [!summary] Sahip için 1 dakikalık özet (2026-12-04 sabah)
+> **Gece biten (sen uyurken, "sormadan bitir" dediğin için):**
+> 1. **IR v1 + bina üreticisi** (`1b660db`): asset artık bir JSON tarifinden de çıkıyor (`examples/medieval_house.json`); hatalı tarif JSON yolu ve "did you mean" önerisiyle reddediliyor. `building{}` rehberin evini 127 parça, 1.520 üçgenle kuruyor; 23 ilişkinin hepsi tutuyor. 8 uç şekilde test edildi.
+> 2. **Oyuna hazır paket `forge pack`** (`9cbac02`): LOD0 (ev 127 parça → 6 draw call), LOD1 ve LOD2 (siluet korunuyor), collision parçaları, thumbnail, önizleme, asset.json, kalite raporu, lisans. Godot 4.7.1'e gerçek içe aktarma testi geçti; Khronos doğrulayıcısı 0 hata verdi.
+> 3. **Hareket kontrolü 6 kat hızlandı** (`fcc3a88`): sandık 13,5 sn'den 2,2 sn'ye indi, sonuç aynı.
+> 4. **Sabit benchmark seti** (rehber §7; `f79412e`, `183e2e1`): ev, sandalye, masa, varil, sandık, çam, çit, taş duvar tek komutla (`python3 -I tools/bench.py`) paketlenip ölçülüyor. Geçerli dışa aktarım 8/8, teknik kontrol 8/8, bütçe 8/8, ölçek 8/8; hepsi ~3 sn, 145 MB, 0 $. **LOD hedefleri 1/8**: küçük, zaten düşük poligonlu varlıklar siluet bozulmadan daha fazla inmiyor; rapor bunu açıkça "tutmadı" diye yazıyor. Set üç collision kusuru yakaladı (masa ve çitte hiç collision yoktu, duvar 37 parçaydı, çamın iğneleri collision alıyordu); düzeltildi: masa, çit, sandalye 1 parça, duvar 3, çam yalnız gövde, ev 8. Yeni: `box{ chamfer }` (ucuz pah), `mat{ preset = "oak" }`, `collide = false`.
 >
-> **Bakılacak 4 görsel** (`Görseller/`):
-> 1. `2026-12-03 aslan yürüyüş v5.gif`: yürüyüş, yandan
-> 2. `2026-12-03 aslan yürüyüş v5 beş görünüm.png`: aynı döngü beş açıdan, temas noktalarıyla
-> 3. `2026-12-03 aslan piksel yürüyüş 48px.png`: 8 yön piksel-art sprite
-> 4. `2026-12-03 sandık v2 açılma şeridi.png`: anahtar kareli animasyon (kapak)
+> **Bakılacak görseller** (`Görseller/`): `2026-12-04 benchmark seti v1.png` (8 varlık) · `2026-12-04 benchmark collision.png` (her birinin collision'ı) · `2026-12-04 oyun paketi LOD ve collision.png` · `2026-12-04 IR ev ve el yapımı ev.png` · `2026-12-04 bina üreticisi 8 şekil.png`
 >
-> **Son bağımsız eleştiri (v5):** "background animal acceptable": adım zamanlaması, pati temasları ve siluet sağlam; yakın kamerada gövde katı, bacaklar sütun gibi, patiler çizme gibi. Liste `04 Günlük`te, sıradaki iş `03 Yapılacaklar`ta ("Aslan v6").
+> **Senin kararın:** (1) Evin LOD2'sinde ahşap iskelet düşüyor (siluet aynı, renk farkı %9,5): kabul mü? (2) Küçük varlıklarda LOD hedefleri: üçgen sayısına göre gevşetelim mi (ör. 1.000 altına bir ya da iki seviye), yoksa çit ve çam için impostor (düz kart) mı? (3) Unity içe aktarma testi (~2-3 GB RAM): yanındayken mi? (4) Collision Godot adlandırmasıyla yazılıyor; Unity için küçük bir editör betiği gerekiyor. (5) Benchmark'ta insan tercihi ve Blender MCP karşılaştırması senin katılımını istiyor.
 >
-> **Senin onayını bekleyenler:** (1) glb'yi Unity'de açıp test etmek, (2) Khronos glTF validator (npx ile indirme gerekiyor), (3) GitHub özel repo.
->
-> **Sıradaki (öneri, senin seçimin):** aslan v6 (gövde hareketi görünür, bacak açıları, patiler, ağırlık önde) · dokuyu PNG olarak glb'ye bake · koşu/dönüş/bekleme klipleri · iki ayaklı iskelet · forge'u MCP aracı yapmak. Kafa yüksekliğinde iki görüş çelişiyor (alçak mı, yüksek mi): senin kararın. Yeni iş başlatılmadı; yön senden.
+> **Sıradaki önerim:** benchmark'ın AI adımı (aynı 8 isteğe cevabı Claude yazsın; düzeltme sayısı ve süre ölçülsün) ya da gizli yüz silme. Ayrıntı `04 Günlük`'te.
 
 Yalnızca terminalden, AI (Claude Code) ile sürülen kendi 3D motorumuz. Blender yok, el ile düzenleme yok:
 sahne bir `.luau` betiği, motor onu modele, glb'ye, görüntüye ve videoya çevirir.
@@ -31,6 +29,8 @@ sahne bir `.luau` betiği, motor onu modele, glb'ye, görüntüye ve videoya çe
 2. PNG'ye bak, JSON'daki uyarıları düzelt (yere değme, delik, ters yüz, kopuk parça)
 3. Bitince `forge build x.luau` → `out/x.glb` (+ kontrol raporu), `forge render`, `forge turntable`
 4. glb'yi bağımsız doğrula: `python3 -I tools/validate_glb.py out/x.glb`
+5. Oyun için: `forge pack x.luau` (ya da `x.json`) → `out/x/` (LOD0/1/2, collision, thumbnail, asset.json, lisans); Godot testi `tools/godot_check.sh out/x`
+6. Ölçüt: `python3 -I tools/bench.py` → `bench/results/<tarih>-set-v1.{json,md,png}` (sabit 8 varlık; bir değişikliğin neyi etkilediğini LOD0 özetleri söylüyor)
 
 ## Notlar
 - [[01 Mimari]] · [[02 Kararlar]] · [[03 Yapılacaklar]] · [[04 Günlük]] · [[06 Ana Rehber]] · [[07 Analiz 2026-12-04]]

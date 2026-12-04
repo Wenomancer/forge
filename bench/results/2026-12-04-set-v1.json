@@ -1,0 +1,434 @@
+{
+ "set": "forge-bench/1",
+ "set_dir": "bench/set-v1",
+ "run": "2026-12-04T04:37",
+ "forge_commit": "183e2e1",
+ "machine": "Darwin arm64",
+ "summary": {
+  "valid_export": "8/8",
+  "check_pass": "8/8",
+  "within_budget": "8/8",
+  "scale_ok": "8/8",
+  "lods_met": "1/8",
+  "seconds_total": 3.0,
+  "peak_mb_max": 140,
+  "api_cost_usd": 0
+ },
+ "not_measured": {
+  "fix_count": "no AI step yet: the answers were written by hand from the prompts",
+  "visual_consistency": "the owner's eye on the contact sheet",
+  "human_preference": "not run",
+  "blender_mcp_baseline": "not run (it drives the owner's live Blender)"
+ },
+ "items": [
+  {
+   "id": "medieval_house",
+   "answer": "medieval_house.json",
+   "seed": 42,
+   "max_triangles": 5000,
+   "seconds": 0.57,
+   "peak_mb": 46,
+   "exported": true,
+   "khronos": {
+    "files": 4,
+    "checked": 4,
+    "errors": 0,
+    "warnings": 0
+   },
+   "valid_export": true,
+   "check": {
+    "warnings": 0,
+    "support": "all 127 parts reach the ground",
+    "relations": "23/23 hold",
+    "uv": "all parts"
+   },
+   "check_pass": true,
+   "tris": [
+    1520,
+    692,
+    296
+   ],
+   "draw_calls": 6,
+   "within_budget": true,
+   "lods_met": true,
+   "silhouette": [
+    0.992,
+    0.988
+   ],
+   "size_m": [
+    7.257,
+    9.251,
+    9.6
+   ],
+   "scale_ok": true,
+   "collision": {
+    "pieces": 8,
+    "tris": 152
+   },
+   "clips": null,
+   "lod0_sha256": "5bd59949b63369a7",
+   "notes": [],
+   "prompt": "A two-storey medieval house: a stone ground floor, a timber-framed plaster upper floor, a red tiled gable roof, a chimney and a small balcony over the door."
+  },
+  {
+   "id": "chair",
+   "answer": "chair.luau",
+   "seed": 0,
+   "max_triangles": 1000,
+   "seconds": 0.14,
+   "peak_mb": 46,
+   "exported": true,
+   "khronos": {
+    "files": 4,
+    "checked": 4,
+    "errors": 0,
+    "warnings": 0
+   },
+   "valid_export": true,
+   "check": {
+    "warnings": 0,
+    "support": "all 13 parts reach the ground",
+    "relations": "0/0 hold",
+    "uv": "all parts"
+   },
+   "check_pass": true,
+   "tris": [
+    572,
+    156,
+    156
+   ],
+   "draw_calls": 2,
+   "within_budget": true,
+   "lods_met": false,
+   "silhouette": [
+    0.94,
+    0.94
+   ],
+   "size_m": [
+    0.44,
+    0.95,
+    0.42
+   ],
+   "scale_ok": true,
+   "collision": {
+    "pieces": 1,
+    "tris": 52
+   },
+   "clips": null,
+   "lod0_sha256": "30adce6dfaa31ccf",
+   "notes": [
+    "LOD2: 156 triangles, over its target 143: made again at the least detail it allows (round parts keep 6 sides or more) and nothing thinner than 0.06 m left to drop without losing the silhouette"
+   ],
+   "prompt": "A simple wooden tavern chair with four legs, a plank seat and a slatted back."
+  },
+  {
+   "id": "table",
+   "answer": "table.luau",
+   "seed": 0,
+   "max_triangles": 1200,
+   "seconds": 0.15,
+   "peak_mb": 44,
+   "exported": true,
+   "khronos": {
+    "files": 4,
+    "checked": 4,
+    "errors": 0,
+    "warnings": 0
+   },
+   "valid_export": true,
+   "check": {
+    "warnings": 0,
+    "support": "all 15 parts reach the ground",
+    "relations": "0/0 hold",
+    "uv": "all parts"
+   },
+   "check_pass": true,
+   "tris": [
+    660,
+    180,
+    180
+   ],
+   "draw_calls": 2,
+   "within_budget": true,
+   "lods_met": false,
+   "silhouette": [
+    0.971,
+    0.971
+   ],
+   "size_m": [
+    1.4,
+    0.76,
+    0.8
+   ],
+   "scale_ok": true,
+   "collision": {
+    "pieces": 1,
+    "tris": 52
+   },
+   "clips": null,
+   "lod0_sha256": "8691618dcf0b2765",
+   "notes": [
+    "LOD2: 180 triangles, over its target 165: made again at the least detail it allows (round parts keep 6 sides or more) and nothing thinner than 0.08 m left to drop without losing the silhouette"
+   ],
+   "prompt": "A sturdy wooden tavern table for four people, with a plank top and four legs joined by stretchers."
+  },
+  {
+   "id": "barrel",
+   "answer": "barrel.luau",
+   "seed": 0,
+   "max_triangles": 1500,
+   "seconds": 0.15,
+   "peak_mb": 47,
+   "exported": true,
+   "khronos": {
+    "files": 4,
+    "checked": 4,
+    "errors": 0,
+    "warnings": 0
+   },
+   "valid_export": true,
+   "check": {
+    "warnings": 0,
+    "support": "all 8 parts reach the ground",
+    "relations": "0/0 hold",
+    "uv": "all parts"
+   },
+   "check_pass": true,
+   "tris": [
+    932,
+    458,
+    420
+   ],
+   "draw_calls": 4,
+   "within_budget": true,
+   "lods_met": false,
+   "silhouette": [
+    0.94,
+    0.89
+   ],
+   "size_m": [
+    0.625,
+    0.9,
+    0.622
+   ],
+   "scale_ok": true,
+   "collision": {
+    "pieces": 1,
+    "tris": 80
+   },
+   "clips": null,
+   "lod0_sha256": "c630d0e472422398",
+   "notes": [
+    "LOD2: 420 triangles, over its target 233: made again at the least detail it allows (round parts keep 6 sides or more) and nothing thinner than 0.05 m left to drop without losing the silhouette"
+   ],
+   "prompt": "A wooden barrel with iron hoops and a lid."
+  },
+  {
+   "id": "chest",
+   "answer": "chest.luau",
+   "seed": 0,
+   "max_triangles": 4000,
+   "seconds": 1.3,
+   "peak_mb": 140,
+   "exported": true,
+   "khronos": {
+    "files": 4,
+    "checked": 4,
+    "errors": 0,
+    "warnings": 0
+   },
+   "valid_export": true,
+   "check": {
+    "warnings": 0,
+    "support": "all 35 parts reach the ground",
+    "relations": "0/0 hold",
+    "uv": "all parts"
+   },
+   "check_pass": true,
+   "tris": [
+    3456,
+    1822,
+    1662
+   ],
+   "draw_calls": 12,
+   "within_budget": true,
+   "lods_met": false,
+   "silhouette": [
+    0.997,
+    0.997
+   ],
+   "size_m": [
+    0.83,
+    0.682,
+    0.544
+   ],
+   "scale_ok": true,
+   "collision": {
+    "pieces": 2,
+    "tris": 144
+   },
+   "clips": null,
+   "lod0_sha256": "28cc1356f74a5dfb",
+   "notes": [
+    "LOD1: 1822 triangles, over its target 1728: made again at the least detail it allows (round parts keep 6 sides or more) and nothing thinner than 0.05 m left to drop without losing the silhouette",
+    "LOD2: 1662 triangles, over its target 864: made again at the least detail it allows (round parts keep 6 sides or more) and nothing thinner than 0.05 m left to drop without losing the silhouette"
+   ],
+   "prompt": "A wooden treasure chest with iron bands and a lid that opens."
+  },
+  {
+   "id": "pine",
+   "answer": "pine.luau",
+   "seed": 11,
+   "max_triangles": 1500,
+   "seconds": 0.14,
+   "peak_mb": 46,
+   "exported": true,
+   "khronos": {
+    "files": 4,
+    "checked": 4,
+    "errors": 0,
+    "warnings": 0
+   },
+   "valid_export": true,
+   "check": {
+    "warnings": 0,
+    "support": "all 8 parts reach the ground",
+    "relations": "0/0 hold",
+    "uv": "all parts"
+   },
+   "check_pass": true,
+   "tris": [
+    392,
+    276,
+    276
+   ],
+   "draw_calls": 3,
+   "within_budget": true,
+   "lods_met": false,
+   "silhouette": [
+    0.903,
+    0.903
+   ],
+   "size_m": [
+    3.12,
+    6.3,
+    3.12
+   ],
+   "scale_ok": true,
+   "collision": {
+    "pieces": 1,
+    "tris": 27
+   },
+   "clips": null,
+   "lod0_sha256": "a375cdc465a18c09",
+   "notes": [
+    "LOD1: 276 triangles, over its target 196: made again at the least detail it allows (round parts keep 6 sides or more) and nothing thinner than 0.38 m left to drop without losing the silhouette",
+    "LOD2: 276 triangles, over its target 98: made again at the least detail it allows (round parts keep 6 sides or more) and nothing thinner than 0.38 m left to drop without losing the silhouette"
+   ],
+   "prompt": "A tall pine tree."
+  },
+  {
+   "id": "fence",
+   "answer": "fence.luau",
+   "seed": 0,
+   "max_triangles": 800,
+   "seconds": 0.15,
+   "peak_mb": 47,
+   "exported": true,
+   "khronos": {
+    "files": 4,
+    "checked": 4,
+    "errors": 0,
+    "warnings": 0
+   },
+   "valid_export": true,
+   "check": {
+    "warnings": 0,
+    "support": "all 21 parts reach the ground",
+    "relations": "0/0 hold",
+    "uv": "all parts"
+   },
+   "check_pass": true,
+   "tris": [
+    432,
+    304,
+    304
+   ],
+   "draw_calls": 3,
+   "within_budget": true,
+   "lods_met": false,
+   "silhouette": [
+    0.983,
+    0.983
+   ],
+   "size_m": [
+    2.5,
+    1.22,
+    0.155
+   ],
+   "scale_ok": true,
+   "collision": {
+    "pieces": 1,
+    "tris": 38
+   },
+   "clips": null,
+   "lod0_sha256": "569b3871d00a7d05",
+   "notes": [
+    "LOD1: 304 triangles, over its target 216: made again at the least detail it allows (round parts keep 6 sides or more) and nothing thinner than 0.15 m left to drop without losing the silhouette",
+    "LOD2: 304 triangles, over its target 108: made again at the least detail it allows (round parts keep 6 sides or more) and nothing thinner than 0.15 m left to drop without losing the silhouette"
+   ],
+   "prompt": "A section of wooden picket fence that can be repeated along a path."
+  },
+  {
+   "id": "stone_wall",
+   "answer": "stone_wall.luau",
+   "seed": 7,
+   "max_triangles": 3000,
+   "seconds": 0.36,
+   "peak_mb": 50,
+   "exported": true,
+   "khronos": {
+    "files": 4,
+    "checked": 4,
+    "errors": 0,
+    "warnings": 0
+   },
+   "valid_export": true,
+   "check": {
+    "warnings": 0,
+    "support": "all 43 parts reach the ground",
+    "relations": "0/0 hold",
+    "uv": "all parts"
+   },
+   "check_pass": true,
+   "tris": [
+    1892,
+    516,
+    516
+   ],
+   "draw_calls": 3,
+   "within_budget": true,
+   "lods_met": false,
+   "silhouette": [
+    0.965,
+    0.965
+   ],
+   "size_m": [
+    3.004,
+    1.251,
+    0.597
+   ],
+   "scale_ok": true,
+   "collision": {
+    "pieces": 3,
+    "tris": 204
+   },
+   "clips": null,
+   "lod0_sha256": "481fefa8515abdba",
+   "notes": [
+    "LOD2: 516 triangles, over its target 473: made again at the least detail it allows (round parts keep 6 sides or more) and nothing thinner than 0.18 m left to drop without losing the silhouette"
+   ],
+   "prompt": "A section of dry stone wall a little over a metre high that can be repeated."
+  }
+ ]
+}
