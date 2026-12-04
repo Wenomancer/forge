@@ -12,3 +12,5 @@ AI-driven 3D modelling, rendering and export from the terminal (Rust + wgpu). Sc
 then `forge build` (glb), `forge render`, `forge turntable`.
 
 Build: `cargo build --release -j 4`. Tests: `cargo test --release`. glb check: `python3 -I tools/validate_glb.py out/x.glb`.
+
+License: MIT (see `LICENSE`). The notes in `vault/` are the working log in Turkish.
