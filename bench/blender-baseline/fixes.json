@@ -1,0 +1,25 @@
+{
+  "about": "Fix rounds on the Blender baseline answers after their first export, one entry per round, written when the change was made (2026-12-04). found_by says what showed the problem: the support and open-edge check (checks() in common.py, forge's rule), the see-through measure (seethrough.py), or the critic (a fresh agent that saw only five renders per answer and the prompt). not_done lists findings left alone, and why.",
+  "rounds": [
+    {"asset": "chair", "round": 1,
+     "found_by": "support check (seat_plank_1 touched nothing: 6 mm from its neighbours, nothing under it) and critic ('nothing holds the seat up')",
+     "problem": "the middle seat plank hung in the air; no seat rails",
+     "change": "four seat rails (aprons) under the seat between the legs; every plank rests on them",
+     "not_done": "critic: upright back, square stock everywhere (style; the forge chair is the same)"},
+    {"asset": "barrel", "round": 1,
+     "found_by": "critic ('no staves: reads as a turned tub') and open-edge check (16 open edges where the body met a separate lid)",
+     "problem": "smooth shading hid the staves; the body was open under the lid",
+     "change": "flat-shaded staves (the set's low-poly style); the head closes the body (one mesh, two materials)",
+     "not_done": "critic: proportions (ends 87 % of the belly, 1.45:1; the forge barrel is the same), boards across the lid"},
+    {"asset": "stone_wall", "round": 1,
+     "found_by": "support check (55 of 65 stones 0.2-14 mm in the air: stones were shorter than their course) and critic (light through the joints, a seam when repeated, 'reads as breeze blocks')",
+     "problem": "stones hung in the air; 12 mm joints went right through the wall (10.2 % of its body let light through); every course had a joint at the section's ends (14.9 % through where two copies meet)",
+     "change": "stones touch end to end (the bevels make the joints); every course level, the next resting on it; each course on its own 3 m loop with toothed ends, no joint within 10 cm of one below; some places two thin stones; stones tip and turn a little (a joint opens on one face only); courses 0.24 m at the foot to 0.15 m",
+     "not_done": "critic: batter (top 0.76 of the base), capstone look"},
+    {"asset": "stone_wall", "round": 2,
+     "found_by": "see-through measure (0.8 % of the body still let light through)",
+     "problem": "chamfers on the edges that run through the wall left a small tunnel at both ends of every upright joint",
+     "change": "edges along the wall's depth stay sharp; 0 % of the body and 0 % where two copies meet",
+     "not_done": ""}
+  ]
+}
